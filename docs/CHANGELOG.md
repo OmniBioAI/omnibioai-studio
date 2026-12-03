@@ -9,7 +9,12 @@ Format: [Keep a Changelog](https://keepachangelog.com)
 - 🌐 Public web domain moved from app.omnibioai.org to webstudio.omnibioai.org (old domain kept working during the transition period)
 
 ---
-## [0.9.3-beta] (unreleased) — Authorization hardening (track A)
+## [0.9.4-beta] — MCP audit producer Redis user
+
+### Security
+- Dedicated Redis ACL user for the MCP audit producer, limited to appending audit events; the existing audit producer can no longer switch databases (#307).
+
+## [0.9.3-beta] — 2026-12-03 — Authorization hardening (track A)
 
 ### Security
 - **Starting a workflow now needs the `workflow.execute` permission on every path**: the orchestrator, agent graphs, Bio Agent "Execute DAG", workflow builder, workflow runner, the workflow scheduler, and the launch actions of the external engine, CI and cluster integrations (Cromwell, Airflow, Argo, HealthOmics, Terra, Galaxy, DNAnexus, Seven Bridges, Illumina ICA, BaseSpace, KNIME, Kubernetes, Jenkins, dbt, Databricks, Azure DevOps, GitHub/GitLab triggers). Without it the answer is 403 and nothing is started; when omnibioai-auth can't be asked the answer is 503 (omnibioai-workbench#988).
