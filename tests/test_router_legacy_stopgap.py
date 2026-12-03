@@ -25,9 +25,11 @@ RESTRICTED = (
     ("^~", "chemoinfo_intelligence/run/"),
     ("=", "threshold_recommendation/run"),
     ("^~", "variant_annotation/run/"),
-    ("^~", "variant_effect_intelligence/run/"),
+    ("=", "qc_plots/run"),
 )
-PLUGINS = sorted({p.split("/")[0] for _, p in RESTRICTED})
+# exact locations that stay routed for GET/HEAD and answer 403 to every other method
+GET_ONLY = ("variant_annotation/",)
+PLUGINS = sorted({p.split("/")[0] for _, p in RESTRICTED} | {"variant_effect_intelligence"})
 # routes that must stay on the generic routes
 KEPT = (
     "object_transform/", "object_transform/api/", "object_transform/api/ui-schema/", "object_transform/api/ui-run/",
@@ -35,7 +37,8 @@ KEPT = (
     "single_cell_analysis/run/", "single_cell_analysis/run/create/",
     "chemoinfo_intelligence/api/run/", "chemoinfo_intelligence/status/",
     "threshold_recommendation/runs/", "threshold_recommendation/api/run/",
-    "variant_annotation/api/run/", "variant_effect_intelligence/api/run/",
+    "variant_annotation/api/run/", "variant_effect_intelligence/run/", "variant_effect_intelligence/api/run/",
+    "qc_plots/", "qc_plots/runs/", "qc_plots/api/run/",
     "eqtl_linker/run/", "single_cell_loom_viewer/api/upload/", "single_cell_loom_viewer/api/annotations/export/",
 )
 
@@ -81,11 +84,27 @@ def test_blocks_precede_the_generic_routes_they_shadow():
         assert host < host_pub < host_generic, p
 
 
-def test_threshold_run_is_an_exact_match():
-    """A ^~ prefix on threshold_recommendation/run would also shadow its runs/<id> pages."""
+def test_run_without_slash_is_an_exact_match():
+    """A ^~ prefix on <plugin>/run would also shadow the plugin's runs/<id> pages."""
     text = ROUTER.read_text()
     for base in (SVC, PUBLIC):
-        assert "location ^~ " + base + "threshold_recommendation/run" not in text
+        for p in ("threshold_recommendation/run", "qc_plots/run"):
+            assert "location ^~ " + base + p not in text
+
+
+def test_get_only_locations_proxy_get_and_deny_other_methods():
+    text = ROUTER.read_text()
+    host = text.index("server_name workbench.omnibioai.org;")
+    for p in GET_ONLY:
+        svc = _bodies(text, "=", SVC + p)
+        public = _bodies(text, "=", PUBLIC + p)
+        assert len(svc) == 1 and len(public) == 2, p
+        for body in svc + public:
+            assert body.startswith("limit_except GET { deny all; } "), body
+            assert body.endswith("proxy_pass http://$workbench_upstream;"), body
+        assert "rewrite ^/_svc/workbench(/.*)$" in svc[0] and "$control_authorization" in svc[0]
+        pubs = sorted(_starts(text, "=", PUBLIC + p))
+        assert pubs[0] < host < pubs[1]
 
 
 def test_only_the_restricted_paths_are_restricted():
@@ -96,4 +115,4 @@ def test_only_the_restricted_paths_are_restricted():
             assert "location = " + base + sub + " " not in text, base + sub
     plugin_re = "|".join(re.escape(p) for p in PLUGINS + ["eqtl_linker", "single_cell_loom_viewer"])
     found = set(re.findall(r"location (\^~|=) (?:/_svc/workbench)?/plugins/((?:" + plugin_re + r")/[^ ]*) ", text))
-    assert found == set(RESTRICTED)
+    assert found == set(RESTRICTED) | {("=", p) for p in GET_ONLY}
