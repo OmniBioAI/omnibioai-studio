@@ -47,7 +47,7 @@ jobs:
                             tests/test_workbench_server_compose.py \
                             tests/test_integration_credentials.py -q
       - name: P0 admin route authorization tests
-        run: python3 -m pytest tests/test_toolimages_router_security.py tests/test_neo4j_router_security.py -q
+        run: python3 -m pytest tests/test_toolimages_router_security.py tests/test_neo4j_router_security.py tests/test_router_legacy_stopgap.py -q
       - name: P1 admin proxy authorization tests
         run: python3 -m pytest tests/test_p1_admin_proxy_security.py tests/test_canonical_admin_route_security.py -q
       - name: Validate isolated MySQL recovery drill contract
