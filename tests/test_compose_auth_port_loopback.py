@@ -1,4 +1,4 @@
-"""Static check: Auth's host port 8001 is published only on loopback and docker0.
+"""Static check: Auth's host port 8001 is published only on loopback.
 
 Purely static (no live services, no docker daemon) -- parses every
 docker-compose*.yml in the repo root, same approach as
@@ -7,14 +7,15 @@ test_compose_network_exposure.py.
 Clients of Auth:
 - services on the Docker network use auth-service:8001 (the router proxies
   /_svc/auth and /auth/* the same way) -- no host port needed;
-- tools on the host use http://localhost:8001 / 127.0.0.1:8001;
-- the TES e2e stack runs in its own compose project and reaches Auth through
-  host-gateway (IAM_URL=http://host.docker.internal:8001), which resolves to
-  docker0, 172.17.0.1.
+- tools on the host use http://localhost:8001 / 127.0.0.1:8001.
 
-So exactly two host addresses are allowed for 8001: 127.0.0.1 and 172.17.0.1.
-Every other form -- no host IP (0.0.0.0), ${HOST_IP}, a LAN/VPN address,
-[::], long syntax without host_ip, or a port range covering 8001 -- fails.
+So the only host address allowed for 8001 in this repo is 127.0.0.1. These
+compose files also ship in the installers (Docker Desktop, Mac/Windows dev),
+where any other fixed address may not exist. A host-specific extra binding
+(e.g. docker0 for a host-gateway client) belongs in a tenant-release overlay.
+Every other form -- no host IP (0.0.0.0), ${HOST_IP}, a LAN/VPN/bridge address,
+172.17.0.1, [::], long syntax without host_ip, or a port range covering 8001
+-- fails.
 """
 from pathlib import Path
 
@@ -24,9 +25,9 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parent.parent
 COMPOSE_FILES = sorted(REPO_ROOT.glob("docker-compose*.yml"))
 AUTH_PORT = 8001
-# 127.0.0.1: host tools. 172.17.0.1: docker0 = host-gateway, for the TES e2e
-# stack's IAM_URL=http://host.docker.internal:8001. Nothing else.
-ALLOWED_HOST_IPS = {"127.0.0.1", "172.17.0.1"}
+# Loopback only; host-specific extras (e.g. 172.17.0.1 for host-gateway clients)
+# go in tenant-release overlays.
+ALLOWED_HOST_IPS = {"127.0.0.1"}
 FILES_PUBLISHING_AUTH = {"docker-compose.yml", "docker-compose.release.yml", "docker-compose-release.yml"}
 
 
@@ -98,12 +99,12 @@ def test_compose_files_found():
     assert FILES_PUBLISHING_AUTH <= names
 
 
-def test_no_compose_file_publishes_8001_beyond_loopback_and_docker0():
+def test_no_compose_file_publishes_8001_beyond_loopback():
     assert violations(COMPOSE_FILES) == []
 
 
 @pytest.mark.parametrize("file_name", sorted(FILES_PUBLISHING_AUTH))
-def test_auth_service_publishes_exactly_loopback_and_docker0(file_name):
+def test_auth_service_publishes_loopback_only(file_name):
     # Also guards the parser: if it stopped seeing the bindings, the
     # no-violation test above would pass vacuously.
     ips = {ip for f, svc, ip in auth_port_bindings(COMPOSE_FILES) if f == file_name and svc == "auth-service"}
@@ -119,6 +120,7 @@ MUTATIONS = [
     "192.168.86.28:8001:8001",
     "100.121.140.108:8001:8001",
     "172.18.0.1:8001:8001",
+    "172.17.0.1:8001:8001",
     "[::]:8001:8001",
     "8001:9000",
     {"target": 8001, "published": 8001},
@@ -139,7 +141,7 @@ def test_every_other_form_is_a_violation(tmp_path, entry):
 
 
 def test_port_range_covering_8001_in_an_extra_file_is_a_violation(tmp_path):
-    good = _write_compose(tmp_path / "docker-compose.yml", ["127.0.0.1:8001:8001", "172.17.0.1:8001:8001"])
+    good = _write_compose(tmp_path / "docker-compose.yml", ["127.0.0.1:8001:8001"])
     extra = _write_compose(tmp_path / "docker-compose.extra.yml", ["8000-8002:8000-8002"])
     assert violations([good]) == []
     assert violations([good, extra]) == [("docker-compose.extra.yml", "auth-service", "")]
@@ -147,7 +149,7 @@ def test_port_range_covering_8001_in_an_extra_file_is_a_violation(tmp_path):
 
 def test_allowed_forms_pass(tmp_path):
     path = _write_compose(tmp_path / "docker-compose.ok.yml", [
-        "127.0.0.1:8001:8001", "172.17.0.1:8001:8001/tcp",
+        "127.0.0.1:8001:8001", "127.0.0.1:8001:8001/tcp",
         {"target": 8001, "published": 8001, "host_ip": "127.0.0.1"}, "9000:9000", "8001",
     ])
     assert violations([path]) == []
