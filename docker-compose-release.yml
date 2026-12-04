@@ -108,7 +108,9 @@ services:
   auth-service:
     image: ghcr.io/omnibioai/omnibioai-auth:latest
     ports:
-      - "${HOST_IP:-0.0.0.0}:8001:8001"
+      # Loopback only: services use auth-service:8001 on the Docker network. Host-specific extra
+      # bindings belong in tenant-release overlays, not here.
+      - "127.0.0.1:8001:8001"
     environment:
       # Auth/RAG-only operator credential. Missing configuration fails closed.
       RAG_PROVIDER_KEY_REVEAL_SECRET: ${RAG_PROVIDER_KEY_REVEAL_SECRET:-}
