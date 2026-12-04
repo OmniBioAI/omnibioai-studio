@@ -659,3 +659,79 @@ class TestEvaluateRequest:
         /containers/create's body validation."""
         d = evaluate_request("POST", "/v1.43/containers/abc/start", b"{not json", POLICY)
         assert d.allowed
+
+
+# ---------------------------------------------------------------------------
+# Read-only bind prefixes (shared NAS test data)
+# ---------------------------------------------------------------------------
+
+NAS = "/mnt/nas/omnibioai/datasets/test-data"
+DATA = "/home/user/eco/data"
+
+
+def _ro_policy() -> CreatePolicy:
+    """data/ is a read-write prefix and data/test-data is a symlink into the
+    read-only NAS tree, as on the real host."""
+    def resolve(path: str) -> str:
+        link = f"{DATA}/test-data"
+        return NAS + path[len(link):] if path == link or path.startswith(link + "/") else path
+    return CreatePolicy(
+        allowed_bind_prefixes=("/app/work", DATA),
+        readonly_bind_prefixes=(NAS,),
+        resolve_path=resolve,
+    )
+
+
+def _create(binds=None, mounts=None) -> bytes:
+    host_config = {}
+    if binds is not None:
+        host_config["Binds"] = binds
+    if mounts is not None:
+        host_config["Mounts"] = mounts
+    return _body({"Image": "x", "HostConfig": host_config})
+
+
+class TestReadOnlyBindPrefixes:
+    def test_plain_bind_is_rewritten_read_only(self):
+        """Nextflow's plain `-v path:path` (Docker default rw) is allowed and
+        forwarded as :ro."""
+        d = check_create_body(_create([f"{NAS}/circ:{NAS}/circ"]), _ro_policy())
+        assert d.allowed
+        assert json.loads(d.body)["HostConfig"]["Binds"] == [f"{NAS}/circ:{NAS}/circ:ro"]
+
+    def test_explicit_rw_is_downgraded_and_other_options_kept(self):
+        d = check_create_body(_create([f"{NAS}:/in:rw,z"]), _ro_policy())
+        assert json.loads(d.body)["HostConfig"]["Binds"] == [f"{NAS}:/in:ro,z"]
+
+    def test_already_read_only_bind_forwards_original_body(self):
+        d = check_create_body(_create([f"{NAS}:/in:ro"]), _ro_policy())
+        assert d.allowed and d.body is None
+
+    def test_symlink_from_read_write_prefix_is_forced_read_only(self):
+        """data/test-data/x is under the read-write data prefix as written,
+        but the daemon follows the symlink onto the NAS: still forced :ro."""
+        d = check_create_body(_create([f"{DATA}/test-data/circ:/in"]), _ro_policy())
+        assert json.loads(d.body)["HostConfig"]["Binds"] == [f"{DATA}/test-data/circ:/in:ro"]
+
+    def test_other_binds_are_untouched(self):
+        binds = ["/app/work/run1:/w", f"{DATA}/reference:/ref", f"{NAS}:/in"]
+        d = check_create_body(_create(binds), _ro_policy())
+        assert json.loads(d.body)["HostConfig"]["Binds"] == ["/app/work/run1:/w", f"{DATA}/reference:/ref", f"{NAS}:/in:ro"]
+
+    def test_mounts_entry_is_forced_read_only(self):
+        mounts = [{"Type": "bind", "Source": f"{NAS}/circ", "Target": "/in"}]
+        d = check_create_body(_create(mounts=mounts), _ro_policy())
+        assert json.loads(d.body)["HostConfig"]["Mounts"][0]["ReadOnly"] is True
+
+    def test_read_only_prefix_does_not_widen_access(self):
+        """The rest of the NAS (and a sibling sharing the string prefix) is
+        still denied, and the daemon-socket check still applies."""
+        for src in ("/mnt/nas/omnibioai/datasets", f"{NAS}-evil", "/mnt/nas/omnibioai/reference-genomes"):
+            assert not check_create_body(_create([f"{src}:/x"]), _ro_policy()).allowed
+        assert not check_create_body(_create([f"{NAS}/docker.sock:/x"]), _ro_policy()).allowed
+
+    def test_no_read_only_prefixes_keeps_existing_behaviour(self):
+        d = check_create_body(_create([f"{NAS}:/in"]), POLICY)
+        assert not d.allowed
+        d = check_create_body(_create(["/app/work/run1:/w"]), POLICY)
+        assert d.allowed and d.body is None

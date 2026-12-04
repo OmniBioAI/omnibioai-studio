@@ -111,3 +111,15 @@ class TestForceConnectionClose:
         assert out.endswith(b"\r\n\r\n")
         # And nothing follows the terminator.
         assert out.count(b"\r\n\r\n") == 1
+
+
+def test_with_content_length_replaces_only_that_header():
+    """A policy-rewritten create body is forwarded with a matching
+    Content-Length; every other header line is byte-identical."""
+    from proxy import _with_content_length  # noqa: E402
+
+    raw = (b"POST /v1.43/containers/create HTTP/1.1\r\nHost: docker\r\n"
+           b"Content-Type: application/json\r\ncontent-length: 10\r\n\r\n")
+    out = _with_content_length(raw, 42)
+    assert out == (b"POST /v1.43/containers/create HTTP/1.1\r\nHost: docker\r\n"
+                   b"Content-Type: application/json\r\nContent-Length: 42\r\n\r\n")

@@ -64,6 +64,9 @@ from typing import Callable, Optional
 class Decision:
     allowed: bool
     reason: str = ""
+    # Set only when an allowed request must be forwarded with a rewritten
+    # body (read-only bind prefixes); None means forward the original bytes.
+    body: Optional[bytes] = None
 
     @staticmethod
     def allow() -> "Decision":
@@ -145,6 +148,12 @@ class CreatePolicy:
     deployment's real WORK_DIR/cache paths, not hardcoded here."""
 
     allowed_bind_prefixes: tuple = field(default_factory=tuple)
+    # Shared input data (the NAS test-data tree) containers may read but
+    # never write. A bind whose source is under one of these prefixes, as
+    # written or after symlink resolution, is allowed and rewritten to
+    # read-only. Resolution matters: ${MACHINE_DIR}/data is a read-write
+    # prefix and data/test-data is a symlink into this tree.
+    readonly_bind_prefixes: tuple = field(default_factory=tuple)
     # #54: exact-match allowlist of pre-existing Docker *named volumes*
     # (never host paths) a Binds entry may reference by name -- see
     # _is_allowed_named_volume's own docstring for why this is a
@@ -295,6 +304,27 @@ def _path_is_allowed(host_path: str, allowed_prefixes: tuple) -> bool:
     return False
 
 
+def _is_readonly_source(src: str, policy: "CreatePolicy") -> bool:
+    """True if src lies under a read-only prefix, lexically or once
+    symlinks are resolved (the daemon follows them when it binds)."""
+    if not policy.readonly_bind_prefixes:
+        return False
+    candidates = [src]
+    try:
+        candidates.append(policy.resolve_path(src))
+    except (OSError, ValueError):
+        pass
+    return any(_path_is_allowed(c, policy.readonly_bind_prefixes) for c in candidates)
+
+
+def _readonly_bind_entry(bind_entry: str) -> str:
+    """'src:dst[:opts]' with any 'rw'/'ro' dropped and 'ro' put first."""
+    parts = bind_entry.split(":")
+    opts = parts[2].split(",") if len(parts) > 2 and parts[2] else []
+    opts = [o for o in opts if o not in ("rw", "ro")]
+    return ":".join(parts[:2] + [",".join(["ro"] + opts)])
+
+
 def _is_allowed_named_volume(source: str, allowed_volumes: tuple) -> bool:
     """#54: a Binds entry whose source does NOT start with '/' is
     Docker's own legacy `-v name:/path` syntax for a *named volume*
@@ -392,13 +422,19 @@ def check_create_body(raw_body: bytes, policy: CreatePolicy) -> Decision:
     if ipc_mode == "host":
         return Decision.deny("IpcMode=host is not allowed")
 
+    rewritten = False
     if host_config.get("Binds"):
-        for entry in host_config["Binds"]:
+        binds = list(host_config["Binds"])
+        for i, entry in enumerate(binds):
             src = _bind_source(entry)
             if src is None:
                 return Decision.deny(f"unparseable Binds entry: {entry!r}")
             if src.startswith("/"):
-                if not _path_is_allowed(src, policy.allowed_bind_prefixes):
+                readonly = _is_readonly_source(src, policy)
+                if readonly:
+                    binds[i] = _readonly_bind_entry(entry)
+                    rewritten = rewritten or binds[i] != entry
+                elif not _path_is_allowed(src, policy.allowed_bind_prefixes):
                     return Decision.deny(
                         f"bind mount source '{src}' is outside the allowed prefixes {policy.allowed_bind_prefixes}"
                     )
@@ -442,6 +478,9 @@ def check_create_body(raw_body: bytes, policy: CreatePolicy) -> Decision:
                     f"named volume '{src}' must be mounted read-only (:ro): {entry!r}"
                 )
 
+    if rewritten:
+        host_config["Binds"] = binds
+
     mounts = host_config.get("Mounts") or []
     for m in mounts:
         if not isinstance(m, dict):
@@ -468,7 +507,11 @@ def check_create_body(raw_body: bytes, policy: CreatePolicy) -> Decision:
             # field omitted, which Docker treats as bind's default).
             return Decision.deny(f"Mounts Type={mount_type!r} is not allowed (only bind mounts are)")
         src = m.get("Source", "")
-        if not _path_is_allowed(src, policy.allowed_bind_prefixes):
+        if _is_readonly_source(src, policy):
+            if m.get("ReadOnly") is not True:
+                m["ReadOnly"] = True
+                rewritten = True
+        elif not _path_is_allowed(src, policy.allowed_bind_prefixes):
             return Decision.deny(
                 f"mount source '{src}' is outside the allowed prefixes {policy.allowed_bind_prefixes}"
             )
@@ -489,6 +532,9 @@ def check_create_body(raw_body: bytes, policy: CreatePolicy) -> Decision:
     if userns_mode == "host":
         return Decision.deny("UsernsMode=host is not allowed")
 
+    if rewritten:
+        payload["HostConfig"] = host_config
+        return Decision(True, "", json.dumps(payload).encode())
     return Decision.allow()
 
 

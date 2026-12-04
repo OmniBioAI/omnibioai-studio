@@ -53,9 +53,15 @@ _ALLOWED_BIND_PREFIXES = tuple(
 _ALLOWED_NAMED_VOLUMES = tuple(
     v for v in os.environ.get("PROXY_ALLOWED_NAMED_VOLUMES", "").split(",") if v
 )
+# Shared input data containers may read but never write: binds under these
+# prefixes are allowed and rewritten to read-only (policy.py).
+_READONLY_BIND_PREFIXES = tuple(
+    p for p in os.environ.get("PROXY_READONLY_BIND_PREFIXES", "").split(",") if p
+)
 _POLICY = CreatePolicy(
     allowed_bind_prefixes=_ALLOWED_BIND_PREFIXES,
     allowed_named_volumes=_ALLOWED_NAMED_VOLUMES,
+    readonly_bind_prefixes=_READONLY_BIND_PREFIXES,
 )
 
 
@@ -84,6 +90,17 @@ async def _read_exact(reader: asyncio.StreamReader, n: int) -> bytes:
     if n <= 0:
         return b""
     return await reader.readexactly(n)
+
+
+def _with_content_length(raw_headers: bytes, length: int) -> bytes:
+    """raw_headers with its Content-Length set to length (the body the
+    policy rewrote has a different size from the one the client sent)."""
+    lines = raw_headers.decode("iso-8859-1").split("\r\n")
+    out = [lines[0]] + [
+        f"Content-Length: {length}" if line.lower().startswith("content-length:") else line
+        for line in lines[1:]
+    ]
+    return "\r\n".join(out).encode("iso-8859-1")
 
 
 def _deny_response(reason: str) -> bytes:
@@ -297,6 +314,9 @@ async def handle_client(client_reader: asyncio.StreamReader, client_writer: asyn
             await client_writer.drain()
             return
 
+        if decision.body is not None:
+            body = decision.body
+            raw_headers = _with_content_length(raw_headers, len(body))
         upstream_writer.write(raw_headers + body)
         await upstream_writer.drain()
 
