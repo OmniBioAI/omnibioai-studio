@@ -54,6 +54,11 @@ def proxy_env(tmp_path_factory):
     env["PROXY_LISTEN_SOCKET"] = str(listen_sock)
     env["DOCKER_SOCK_PATH"] = REAL_SOCK
     env["PROXY_ALLOWED_BIND_PREFIXES"] = str(workdir)
+    # Read-only prefix next to workdir (TestReadOnlyBindPrefixLive).
+    rodata = base / "rodata"
+    rodata.mkdir()
+    (rodata / "input.txt").write_text("shared-input\n")
+    env["PROXY_READONLY_BIND_PREFIXES"] = str(rodata)
 
     proc = subprocess.Popen(
         [sys.executable, "proxy.py"],
@@ -370,3 +375,26 @@ class TestConnectionReuseDoesNotCauseIntermittentFailures:
             denied = _docker(env, "run", "--rm", "--network", "host", "alpine:latest", "true")
             assert denied.returncode != 0
             assert "denied" in denied.stderr.lower(), f"iteration {i} (deny): {denied.stderr}"
+
+
+class TestReadOnlyBindPrefixLive:
+    """Through the real proxy and daemon: a plain `-v dir:/x` request under a
+    read-only prefix (what Nextflow sends for task inputs) is allowed,
+    forwarded with a rewritten body, and really mounted read-only."""
+
+    def test_plain_bind_is_mounted_read_only(self, proxy_env):
+        env, workdir = proxy_env
+        rodata = workdir.parent / "rodata"
+        result = _docker(
+            env, "run", "--rm", "--name", _unique_container_name(),
+            "-v", f"{rodata}:/data", "-v", f"{workdir}:/work",
+            "alpine:latest", "sh", "-c",
+            "cat /data/input.txt && cp /data/input.txt /work/copied.txt "
+            "&& if touch /data/written 2>/dev/null; then echo WRITE-SUCCEEDED; else echo write-denied; fi",
+        )
+        assert result.returncode == 0, result.stderr
+        assert "shared-input" in result.stdout
+        assert "write-denied" in result.stdout
+        assert "WRITE-SUCCEEDED" not in result.stdout
+        assert not (rodata / "written").exists()
+        assert (workdir / "copied.txt").read_text() == "shared-input\n"
