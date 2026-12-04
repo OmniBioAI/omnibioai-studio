@@ -2081,7 +2081,10 @@ services:
     build:
       context: ${MACHINE_DIR}/omnibioai-auth
     ports:
+      # Loopback for host tools; 172.17.0.1 (docker0, what host-gateway resolves to) for the TES e2e stack
+      # (IAM_URL=http://host.docker.internal:8001). Never LAN/VPN interfaces.
       - "127.0.0.1:8001:8001"
+      - "172.17.0.1:8001:8001"
     environment:
       # Auth/RAG-only operator credential. Missing configuration fails closed.
       RAG_PROVIDER_KEY_REVEAL_SECRET: ${RAG_PROVIDER_KEY_REVEAL_SECRET:-}
