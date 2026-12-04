@@ -735,3 +735,38 @@ class TestReadOnlyBindPrefixes:
         assert not d.allowed
         d = check_create_body(_create(["/app/work/run1:/w"]), POLICY)
         assert d.allowed and d.body is None
+
+
+class TestReadOnlyReferenceGenomes:
+    """data/reference is a symlink into the NAS reference genomes and sits
+    under the read-write ${MACHINE_DIR}/data prefix: binds through it, or of
+    the NAS path itself, must come out read-only."""
+
+    REF = "/mnt/nas/omnibioai/reference-genomes"
+
+    def _policy(self) -> CreatePolicy:
+        def resolve(path: str) -> str:
+            for link, target in ((f"{DATA}/reference", self.REF), (f"{DATA}/test-data", NAS)):
+                if path == link or path.startswith(link + "/"):
+                    return target + path[len(link):]
+            return path
+        return CreatePolicy(
+            allowed_bind_prefixes=("/app/work", DATA),
+            readonly_bind_prefixes=(NAS, self.REF, f"{DATA}/reference"),
+            resolve_path=resolve,
+        )
+
+    def test_reference_symlink_bind_is_read_only(self):
+        d = check_create_body(_create([f"{DATA}/reference/human/hg38:/ref"]), self._policy())
+        assert json.loads(d.body)["HostConfig"]["Binds"] == [f"{DATA}/reference/human/hg38:/ref:ro"]
+
+    def test_reference_nas_path_bind_is_read_only(self):
+        d = check_create_body(_create([f"{self.REF}/human:/ref:rw"]), self._policy())
+        assert json.loads(d.body)["HostConfig"]["Binds"] == [f"{self.REF}/human:/ref:ro"]
+
+    def test_rest_of_data_stays_read_write(self):
+        d = check_create_body(_create([f"{DATA}/work/run1:/w"]), self._policy())
+        assert d.allowed and d.body is None
+
+    def test_rest_of_nas_still_denied(self):
+        assert not check_create_body(_create(["/mnt/nas/omnibioai/backups:/b"]), self._policy()).allowed

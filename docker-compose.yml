@@ -896,11 +896,14 @@ services:
       # workbench itself already mounts below -- not an arbitrary host
       # path, so it's a different, narrower risk than the prefixes above.
       PROXY_ALLOWED_NAMED_VOLUMES: docker-proxy-socket
-      # Shared test data containers may read but never write. Binds under
-      # it -- as written, or via the ${MACHINE_DIR}/data/test-data symlink,
-      # which the read-only data mount below lets the policy resolve -- are
-      # allowed and rewritten to :ro (policy.py's readonly_bind_prefixes).
-      PROXY_READONLY_BIND_PREFIXES: /mnt/nas/omnibioai/datasets/test-data
+      # Shared data containers may read but never write: the NAS test-data
+      # tree and the reference genomes. Binds under them -- as written, or via
+      # the ${MACHINE_DIR}/data/test-data and ${MACHINE_DIR}/data/reference
+      # symlinks, which the read-only data mount below lets the policy
+      # resolve -- are allowed and rewritten to :ro (policy.py's
+      # readonly_bind_prefixes). ${MACHINE_DIR}/data/reference is listed as
+      # well so the rule holds if it ever stops being a symlink.
+      PROXY_READONLY_BIND_PREFIXES: /mnt/nas/omnibioai/datasets/test-data,/mnt/nas/omnibioai/reference-genomes,${MACHINE_DIR}/data/reference
     volumes:
       - /var/run/docker.sock:/var/run/docker-real.sock
       - docker-proxy-socket:/var/run/proxy-socket
