@@ -6,7 +6,25 @@ Format: [Keep a Changelog](https://keepachangelog.com)
 ---
 ## [Unreleased]
 
+---
+## [0.9.5-beta] — 2026-12-06 — Sample data, shared uploads
+
+### Added
+- "Use sample data", "Paste example" and "Fill example values" on native plugin run forms; shown disabled with the reason when a plugin has no usable sample (omnibioai-workbench#990) (#308).
+- Persistent uploads directory shared by Workbench and its Celery worker, so staged files survive restarts and worker runs see them (#309).
+- Workflow runs can read the shared test-data tree read-only (#319).
+- ECG AI Workbench is listed; runs are refused until OMNIBIOAI_ECG_DATA_DIR is configured (planned follow-up).
+
+### Changed
 - 🌐 Public web domain moved from app.omnibioai.org to webstudio.omnibioai.org (old domain kept working during the transition period)
+- TES waits for a healthy ToolServer on `docker compose up` (#310).
+- Redis repairs a damaged append-only-file tail once at start, with a backup and an alert, instead of crash-looping (#311).
+
+### Security
+- The retired app.omnibioai.org domain is removed from the Auth and LIMS CORS lists (#312).
+- Some legacy plugin endpoints are restricted at the router until the Workbench fix (omnibioai-workbench#1002) is live (#317).
+- The authentication service's port is published on loopback only (#318).
+- Reference genomes are read-only for task containers started through the socket proxy (#320).
 
 ---
 ## [0.9.4-beta] — MCP audit producer Redis user
