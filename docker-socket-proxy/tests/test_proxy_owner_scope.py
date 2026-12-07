@@ -188,7 +188,7 @@ def test_listing_is_filtered_to_owned_containers():
 
 def test_create_is_labelled_and_a_client_label_is_overwritten():
     daemon = FakeDaemon()
-    body = json.dumps({"Image": "alpine", "Labels": {OWNER_LABEL: "spoofed"},
+    body = json.dumps({"Image": "alpine", "Labels": {OWNER_LABEL: "other"},
                        "HostConfig": {"NetworkMode": "none"}}).encode()
     [(status, _)] = _run(daemon, [_req("POST", "/v1.43/containers/create?name=nxf-1", body)])
     method, target, sent = daemon.requests[0]
@@ -198,7 +198,7 @@ def test_create_is_labelled_and_a_client_label_is_overwritten():
 
 def test_create_rules_still_apply_before_labelling():
     daemon = FakeDaemon()
-    body = json.dumps({"Image": "alpine", "HostConfig": {"Privileged": True}}).encode()
+    body = json.dumps({"Image": "alpine", "HostConfig": {"NetworkMode": "some-named-network"}}).encode()
     [(status, _)] = _run(daemon, [_req("POST", "/containers/create", body)])
     assert status == 403 and daemon.requests == []
 

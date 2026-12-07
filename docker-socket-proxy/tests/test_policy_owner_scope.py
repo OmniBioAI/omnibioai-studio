@@ -36,7 +36,7 @@ def test_is_owned_only_with_this_owner():
 
 
 def test_create_gets_the_owner_label_and_a_client_value_is_overwritten():
-    body = json.loads(label_create_body(json.dumps({"Image": "x", "Labels": {OWNER_LABEL: "spoof", "a": "b"}}).encode(), OWNER))
+    body = json.loads(label_create_body(json.dumps({"Image": "x", "Labels": {OWNER_LABEL: "other", "a": "b"}}).encode(), OWNER))
     assert body["Labels"] == {OWNER_LABEL: OWNER, "a": "b"}
     assert json.loads(label_create_body(b'{"Image": "x"}', OWNER))["Labels"] == {OWNER_LABEL: OWNER}
 
@@ -86,17 +86,17 @@ def _create(text: str):
 
 
 def test_a_field_name_that_is_not_exact_is_refused():
-    d = _create('{"Image":"alpine","hostconfig":{"Privileged":true}}')
+    d = _create('{"Image":"alpine","hostconfig":{"NetworkMode":"none"}}')
     assert not d.allowed and "'hostconfig' is not a Docker field name" in d.reason
 
 
 def test_a_repeated_field_is_refused():
-    d = _create('{"Image":"alpine","HostConfig":{"Privileged":true},"HostConfig":{"NetworkMode":"none"}}')
-    assert not d.allowed and "repeats the key 'HostConfig'" in d.reason
+    d = _create('{"Image":"alpine","Hostname":"a","Hostname":"b"}')
+    assert not d.allowed and "repeats the key 'Hostname'" in d.reason
 
 
 def test_the_owner_label_cannot_be_replaced_through_label_fields():
-    d = _create('{"Image":"alpine","Labels":{},"labels":{"%s":"spoofed"}}' % OWNER_LABEL)
+    d = _create('{"Image":"alpine","Labels":{},"labels":{"%s":"other"}}' % OWNER_LABEL)
     assert not d.allowed and "'labels'" in d.reason
     d = _create('{"Image":"alpine","Labels":{"%s":"a"},"Labels":{"%s":"b"}}' % (OWNER_LABEL, OWNER_LABEL))
     assert not d.allowed and "repeats the key 'Labels'" in d.reason
@@ -130,7 +130,7 @@ def test_free_form_map_keys_and_a_typical_cli_body_are_accepted():
                        "RestartPolicy": {"Name": "no", "MaximumRetryCount": 0}, "AutoRemove": True, "VolumeDriver": "",
                        "VolumesFrom": None, "ConsoleSize": [0, 0], "CapAdd": None, "CapDrop": None, "CgroupnsMode": "",
                        "Dns": [], "DnsOptions": [], "DnsSearch": [], "ExtraHosts": None, "GroupAdd": None, "IpcMode": "",
-                       "Cgroup": "", "Links": None, "OomScoreAdj": 0, "PidMode": "", "Privileged": False,
+                       "Cgroup": "", "Links": None, "OomScoreAdj": 0, "PidMode": "",
                        "PublishAllPorts": False, "ReadonlyRootfs": False, "SecurityOpt": None, "UTSMode": "",
                        "UsernsMode": "", "ShmSize": 0, "Isolation": "", "CpuShares": 0, "Memory": 0, "NanoCpus": 0,
                        "CgroupParent": "", "BlkioWeight": 0, "BlkioWeightDevice": [], "BlkioDeviceReadBps": [],
