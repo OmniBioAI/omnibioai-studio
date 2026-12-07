@@ -686,7 +686,12 @@ def evaluate_request(
 
     bare_path = _strip_version_prefix(path.split("?", 1)[0])
     if method.upper() == "POST" and bare_path == "/containers/create":
-        return check_create_body(body, policy)
+        decision = check_create_body(body, policy)
+        if decision.allowed:
+            labels = (json.loads(decision.body if decision.body is not None else body) or {}).get("Labels")
+            if isinstance(labels, dict) and any(isinstance(k, str) and k.startswith(COMPOSE_LABEL_PREFIX) for k in labels):
+                return Decision.deny(f"labels starting with {COMPOSE_LABEL_PREFIX} are not allowed on created containers")
+        return decision
 
     return Decision.allow()
 
@@ -826,6 +831,7 @@ def framing_error(raw_headers: bytes) -> Optional[str]:
 # create.
 
 COMPOSE_PROJECT_LABEL = "com.docker.compose.project"
+COMPOSE_LABEL_PREFIX = "com.docker.compose."
 _VISIBLE_LABEL_PREFIXES = ("com.docker.compose.",)
 # Image build metadata the deployment-drift view reads; not secrets.
 _VISIBLE_LABELS = frozenset({
@@ -877,6 +883,41 @@ def project_list_entry(entry: dict) -> dict:
         "Status": entry.get("Status"),
         "Labels": _visible_labels(entry.get("Labels")),
     }
+
+
+# Listing filters a caller may combine with the read-only project view. Any other filter key
+# (volume, network, publish, ancestor, ...) or a label filter on a label the view does not show
+# returns no project entries, so filters cannot reveal what the projection leaves out.
+_PROJECT_FILTER_KEYS = frozenset({"status", "name", "id", "before", "since", "label"})
+
+
+def project_filters_allowed(path: str) -> bool:
+    """True if the listing's filters only use keys (and label keys) the project view may answer."""
+    from urllib.parse import parse_qsl
+
+    for k, v in parse_qsl(path.partition("?")[2], keep_blank_values=True):
+        if k != "filters" or not v:
+            continue
+        try:
+            filters = json.loads(v)
+        except ValueError:
+            return False
+        if not isinstance(filters, dict) or not set(filters) <= _PROJECT_FILTER_KEYS:
+            return False
+        label = filters.get("label")
+        if label is None:
+            continue
+        if isinstance(label, dict):
+            label = list(label)
+        if not isinstance(label, list):
+            return False
+        for item in label:
+            if not isinstance(item, str):
+                return False
+            key = item.split("=", 1)[0]
+            if not (key.startswith(_VISIBLE_LABEL_PREFIXES) or key in _VISIBLE_LABELS):
+                return False
+    return True
 
 
 def project_list_path(path: str, project: str) -> str:

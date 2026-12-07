@@ -44,6 +44,7 @@ from policy import (
     owned_container_id,
     project_inspect,
     project_list_entry,
+    project_filters_allowed,
     project_list_path,
     redact_inspect,
     scope_list_path,
@@ -80,7 +81,8 @@ OWNER = os.environ.get("PROXY_OWNER_LABEL_VALUE", "omnibioai-studio-docker-socke
 # Containers of this compose project (exact com.docker.compose.project match) are visible
 # read-only: listed and inspected as a fixed projection (policy.project_inspect), nothing else.
 # Empty disables the view.
-PROJECT = os.environ.get("PROXY_READONLY_COMPOSE_PROJECT", "")
+# Read-only view of this compose project's containers; set to an empty value to turn it off.
+PROJECT = os.environ.get("PROXY_READONLY_COMPOSE_PROJECT", "omnibioai-studio")
 _VERSION_PREFIX = re.compile(r"^/v[0-9]+\.[0-9]+")
 _INSPECT_PATH = re.compile(r"^/containers/[^/]+/json$")
 
@@ -215,7 +217,10 @@ async def _merged_listing(path: str) -> bytes:
     """GET /containers/json answer: containers this proxy created, plus a read-only
     projection of the configured compose project's other containers."""
     owned_status, owned = await _upstream_get_json(scope_list_path(path, OWNER))
-    proj_status, proj = await _upstream_get_json(project_list_path(path, PROJECT))
+    if project_filters_allowed(path):
+        proj_status, proj = await _upstream_get_json(project_list_path(path, PROJECT))
+    else:
+        proj_status, proj = 200, []
     for status, doc in ((owned_status, owned), (proj_status, proj)):
         if status != 200:
             if status is not None and isinstance(doc, dict) and isinstance(doc.get("message"), str):

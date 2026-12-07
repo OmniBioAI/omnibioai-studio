@@ -178,3 +178,14 @@ def test_projections_keep_only_the_allowed_fields():
                                 "Labels": {"other": "z"}, "HostConfig": {}, "NetworkSettings": {}})
     assert set(entry) == {"Id", "Names", "Image", "ImageID", "Created", "State", "Status", "Labels"}
     assert entry["Labels"] == {}
+
+
+def test_create_bodies_may_not_carry_compose_labels():
+    from policy import evaluate_request
+    policy = CreatePolicy(allowed_bind_prefixes=("/work",))
+    ok = json.dumps({"Image": "a", "Labels": {"org.example": "1"}, "HostConfig": {"NetworkMode": "none"}}).encode()
+    assert evaluate_request("POST", "/v1.43/containers/create", ok, policy).allowed
+    for key in ("com.docker.compose.project", "com.docker.compose.service", "com.docker.compose.oneoff"):
+        bad = json.dumps({"Image": "a", "Labels": {key: "x"}, "HostConfig": {"NetworkMode": "none"}}).encode()
+        decision = evaluate_request("POST", "/v1.43/containers/create", bad, policy)
+        assert not decision.allowed and "com.docker.compose." in decision.reason

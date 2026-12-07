@@ -41,27 +41,8 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-@pytest.fixture(scope="module")
-def proxy_env(tmp_path_factory):
-    """Starts the real proxy.py subprocess against the real docker.sock,
-    listening on a fresh throwaway unix socket + a fresh throwaway
-    allowed-bind-prefix directory. Yields (docker_host_env, workdir)."""
-    base = tmp_path_factory.mktemp("docker_proxy_live")
-    listen_sock = base / "proxy.sock"
-    workdir = base / "workdir"
-    workdir.mkdir()
-
-    env = dict(os.environ)
-    env["PROXY_LISTEN_SOCKET"] = str(listen_sock)
-    env["DOCKER_SOCK_PATH"] = REAL_SOCK
-    env["PROXY_ALLOWED_BIND_PREFIXES"] = str(workdir)
-    # Read-only prefix next to workdir (TestReadOnlyBindPrefixLive).
-    rodata = base / "rodata"
-    rodata.mkdir()
-    (rodata / "input.txt").write_text("shared-input\n")
-    env["PROXY_READONLY_BIND_PREFIXES"] = str(rodata)
-    env["PROXY_READONLY_COMPOSE_PROJECT"] = LIVE_PROJECT
-
+def _start_proxy(env, listen_sock):
+    """Starts proxy.py with the given environment and waits until it accepts connections."""
     proc = subprocess.Popen(
         [sys.executable, "proxy.py"],
         cwd=str(PROXY_DIR),
@@ -85,6 +66,31 @@ def proxy_env(tmp_path_factory):
     else:
         proc.kill()
         raise RuntimeError("proxy did not start listening in time")
+    return proc
+
+
+@pytest.fixture(scope="module")
+def proxy_env(tmp_path_factory):
+    """Starts the real proxy.py subprocess against the real docker.sock,
+    listening on a fresh throwaway unix socket + a fresh throwaway
+    allowed-bind-prefix directory. Yields (docker_host_env, workdir)."""
+    base = tmp_path_factory.mktemp("docker_proxy_live")
+    listen_sock = base / "proxy.sock"
+    workdir = base / "workdir"
+    workdir.mkdir()
+
+    env = dict(os.environ)
+    env["PROXY_LISTEN_SOCKET"] = str(listen_sock)
+    env["DOCKER_SOCK_PATH"] = REAL_SOCK
+    env["PROXY_ALLOWED_BIND_PREFIXES"] = str(workdir)
+    # Read-only prefix next to workdir (TestReadOnlyBindPrefixLive).
+    rodata = base / "rodata"
+    rodata.mkdir()
+    (rodata / "input.txt").write_text("shared-input\n")
+    env["PROXY_READONLY_BIND_PREFIXES"] = str(rodata)
+    env["PROXY_READONLY_COMPOSE_PROJECT"] = LIVE_PROJECT
+
+    proc = _start_proxy(env, listen_sock)
 
     docker_host_env = dict(os.environ)
     docker_host_env["DOCKER_HOST"] = f"unix://{listen_sock}"
@@ -503,4 +509,63 @@ class TestComposeProjectReadOnlyViewLive:
             state = self._direct("inspect", "-f", "{{.State.Running}}", name)
             assert state.returncode == 0 and state.stdout.strip() == "true"
         finally:
+            self._direct("rm", "-f", name)
+
+
+# The PX.3 rollout smoke (v096-proxy-rollout.md), with the socket path and container name as
+# parameters: a compose-project container -> 200 projection, an unrelated one -> 404, a create
+# body with a non-exact field name -> 403.
+PX3_SMOKE = r"""
+import json, socket, sys
+SOCK, NAME = sys.argv[1], sys.argv[2]
+def req(m, t, b=b""):
+    s = socket.socket(socket.AF_UNIX); s.connect(SOCK)
+    h = f"{m} {t} HTTP/1.1\r\nHost: d\r\nConnection: close\r\n" + (f"Content-Type: application/json\r\nContent-Length: {len(b)}\r\n" if b else "")
+    s.sendall(h.encode() + b"\r\n" + b); d = b""
+    while (c := s.recv(65536)): d += c
+    return int(d.split()[1])
+def doc(t):
+    s = socket.socket(socket.AF_UNIX); s.connect(SOCK)
+    s.sendall(f"GET {t} HTTP/1.1\r\nHost: d\r\nConnection: close\r\n\r\n".encode()); d = b""
+    while (c := s.recv(65536)): d += c
+    return json.loads(d.partition(b"\r\n\r\n")[2] or b"{}")
+p = doc(f"/v1.43/containers/{NAME}/json")
+projected = "Env" not in (p.get("Config") or {}) and "Mounts" not in p and "Cmd" not in (p.get("Config") or {})
+print(req("GET", f"/v1.43/containers/{NAME}/json") if projected else "LEAK",
+      req("GET", "/v1.43/containers/omnibioai-full-mac-dev-v1/json"),
+      req("POST", "/v1.43/containers/create", b'{"Image":"x","hostconfig":{"NetworkMode":"none"}}'))
+"""
+
+
+class TestDefaultProjectViewLive:
+    """With neither PROXY_OWNER_LABEL_VALUE nor PROXY_READONLY_COMPOSE_PROJECT set (as in the live
+    compose before this change), the read-only view of the omnibioai-studio project is on and the
+    PX.3 smoke prints "200 404 403"."""
+
+    def _direct(self, *args):
+        return subprocess.run([DOCKER_BIN, "-H", f"unix://{REAL_SOCK}", *_labelled(args)],
+                              capture_output=True, text=True, timeout=60)
+
+    def test_view_is_on_without_configuration(self, tmp_path):
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("PROXY_OWNER_LABEL_VALUE", "PROXY_READONLY_COMPOSE_PROJECT")}
+        listen_sock = tmp_path / "proxy.sock"
+        workdir = tmp_path / "workdir"
+        workdir.mkdir()
+        env.update(PROXY_LISTEN_SOCKET=str(listen_sock), DOCKER_SOCK_PATH=REAL_SOCK,
+                   PROXY_ALLOWED_BIND_PREFIXES=str(workdir))
+        assert self._direct("pull", "-q", "alpine:latest").returncode == 0
+        name = f"proxy-live-default-{uuid.uuid4().hex[:12]}"
+        created = self._direct("run", "-d", "--name", name, "--label", "com.docker.compose.project=omnibioai-studio",
+                               "--label", "com.docker.compose.service=web", "-e", "TOKEN=live-secret-value",
+                               "alpine:latest", "sleep", "120")
+        assert created.returncode == 0, created.stderr
+        proc = _start_proxy(env, listen_sock)
+        try:
+            smoke = subprocess.run([sys.executable, "-I", "-c", PX3_SMOKE, str(listen_sock), name],
+                                   capture_output=True, text=True, timeout=60)
+            assert smoke.stdout.strip() == "200 404 403", (smoke.stdout, smoke.stderr)
+        finally:
+            proc.kill()
+            proc.wait(timeout=5)
             self._direct("rm", "-f", name)
