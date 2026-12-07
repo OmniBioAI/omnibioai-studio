@@ -144,3 +144,37 @@ def test_free_form_map_keys_and_a_typical_cli_body_are_accepted():
         "NetworkingConfig": {"EndpointsConfig": {"none": {}}},
     }
     assert _create(json.dumps(body)).allowed
+
+
+# ── read-only compose-project view ───────────────────────────────────────────
+
+from policy import COMPOSE_PROJECT_LABEL, in_project, project_inspect, project_list_entry  # noqa: E402
+
+
+def test_project_match_is_exact():
+    assert in_project({COMPOSE_PROJECT_LABEL: "omnibioai-studio"}, "omnibioai-studio")
+    for labels, project in [({COMPOSE_PROJECT_LABEL: "omnibioai-studio-x"}, "omnibioai-studio"),
+                            ({COMPOSE_PROJECT_LABEL: "omnibioai"}, "omnibioai-studio"),
+                            ({}, "omnibioai-studio"), ({COMPOSE_PROJECT_LABEL: ""}, ""), (None, "omnibioai-studio")]:
+        assert not in_project(labels, project), (labels, project)
+
+
+def test_projections_keep_only_the_allowed_fields():
+    doc = {"Id": "i", "Name": "/n", "Image": "sha256:1", "Created": "c", "Args": ["x"], "Mounts": [1],
+           "HostConfig": {"Binds": ["x"]}, "NetworkSettings": {"a": 1}, "Path": "/bin/x",
+           "State": {"Status": "running", "Running": True, "StartedAt": "s", "FinishedAt": "f", "Pid": 1,
+                     "Health": {"Status": "healthy", "Log": ["x"]}},
+           "Config": {"Image": "img", "Env": ["A=1"], "Cmd": ["x"], "Entrypoint": ["y"],
+                      "Labels": {"com.docker.compose.service": "s", "org.opencontainers.image.version": "1",
+                                 "other": "z"}}}
+    out = project_inspect(doc)
+    assert out == {"Id": "i", "Name": "/n", "Image": "sha256:1", "Created": "c",
+                   "State": {"Status": "running", "Running": True, "StartedAt": "s", "FinishedAt": "f",
+                             "Health": {"Status": "healthy"}},
+                   "Config": {"Image": "img", "Labels": {"com.docker.compose.service": "s",
+                                                         "org.opencontainers.image.version": "1"}}}
+    entry = project_list_entry({"Id": "i", "Names": ["/n"], "Image": "img", "ImageID": "sha256:1", "Created": 1,
+                                "State": "running", "Status": "Up", "Command": "x", "Mounts": [1], "Ports": [1],
+                                "Labels": {"other": "z"}, "HostConfig": {}, "NetworkSettings": {}})
+    assert set(entry) == {"Id", "Names", "Image", "ImageID", "Created", "State", "Status", "Labels"}
+    assert entry["Labels"] == {}

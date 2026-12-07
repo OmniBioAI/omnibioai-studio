@@ -743,15 +743,16 @@ def label_create_body(raw_body: bytes, owner: str) -> bytes:
     return json.dumps(payload).encode()
 
 
-def scope_list_path(path: str, owner: str) -> str:
-    """GET /containers/json with a label filter for the owner added to the
-    caller's filters (Docker ANDs label filters)."""
+def _add_label_filter(path: str, wanted: str) -> str:
+    """GET /containers/json with a label filter added to the caller's filters
+    (Docker ANDs label filters)."""
     from urllib.parse import parse_qsl, quote, urlencode
 
     base, _, query = path.partition("?")
-    params = [(k, v) for k, v in parse_qsl(query, keep_blank_values=True) if k != "filters"]
+    pairs = parse_qsl(query, keep_blank_values=True)
+    params = [(k, v) for k, v in pairs if k != "filters"]
     filters: dict = {}
-    for k, v in parse_qsl(query, keep_blank_values=True):
+    for k, v in pairs:
         if k == "filters" and v:
             try:
                 parsed = json.loads(v)
@@ -760,11 +761,9 @@ def scope_list_path(path: str, owner: str) -> str:
             if isinstance(parsed, dict):
                 filters = parsed
     # The daemon accepts filters either as {"key": ["v", ...]} or as {"key": {"v": true}} (the form
-    # the docker CLI sends), but not a mix of both, so the owner label is added in the caller's form.
-    wanted = f"{OWNER_LABEL}={owner}"
-    map_form = any(isinstance(v, dict) for v in filters.values())
+    # the docker CLI sends), but not a mix of both, so the label is added in the caller's form.
     label = filters.get("label")
-    if map_form:
+    if any(isinstance(v, dict) for v in filters.values()):
         labels = dict(label) if isinstance(label, dict) else {x: True for x in (label or []) if isinstance(x, str)}
         labels[wanted] = True
     else:
@@ -774,6 +773,11 @@ def scope_list_path(path: str, owner: str) -> str:
     filters["label"] = labels
     params.append(("filters", json.dumps(filters, separators=(",", ":"))))
     return base + "?" + urlencode(params, quote_via=quote)
+
+
+def scope_list_path(path: str, owner: str) -> str:
+    """GET /containers/json limited to containers carrying the owner label."""
+    return _add_label_filter(path, f"{OWNER_LABEL}={owner}")
 
 
 def redact_inspect(raw_body: bytes) -> bytes:
@@ -808,3 +812,73 @@ def framing_error(raw_headers: bytes) -> Optional[str]:
     if lengths and not re.fullmatch(r"[0-9]{1,12}", lengths[0]):
         return f"invalid Content-Length {lengths[0]!r}"
     return None
+
+
+# ---------------------------------------------------------------------------
+# Read-only view of this deployment's own compose project
+# ---------------------------------------------------------------------------
+# Containers of the configured compose project (exact match on the
+# com.docker.compose.project label) that this proxy did not create can be
+# listed and inspected, but only as a fixed projection: identity, image,
+# state and selected labels. Nothing else of theirs is returned, and every
+# other call on them (logs, start, stop, kill, wait, attach, remove, exec)
+# gets "No such container", like any other container this proxy did not
+# create.
+
+COMPOSE_PROJECT_LABEL = "com.docker.compose.project"
+_VISIBLE_LABEL_PREFIXES = ("com.docker.compose.",)
+# Image build metadata the deployment-drift view reads; not secrets.
+_VISIBLE_LABELS = frozenset({
+    "org.opencontainers.image.revision",
+    "org.opencontainers.image.source",
+    "org.opencontainers.image.version",
+})
+
+
+def _visible_labels(labels: object) -> dict:
+    if not isinstance(labels, dict):
+        return {}
+    return {k: v for k, v in labels.items()
+            if isinstance(k, str) and (k.startswith(_VISIBLE_LABEL_PREFIXES) or k in _VISIBLE_LABELS)}
+
+
+def in_project(labels: object, project: str) -> bool:
+    """True if a container's labels put it in the configured compose project."""
+    return bool(project) and isinstance(labels, dict) and labels.get(COMPOSE_PROJECT_LABEL) == project
+
+
+def project_inspect(doc: dict) -> dict:
+    """The read-only inspect projection of a compose-project container."""
+    state = doc.get("State") if isinstance(doc.get("State"), dict) else {}
+    health = state.get("Health") if isinstance(state.get("Health"), dict) else None
+    config = doc.get("Config") if isinstance(doc.get("Config"), dict) else {}
+    out_state = {k: state.get(k) for k in ("Status", "Running", "StartedAt", "FinishedAt")}
+    if health is not None:
+        out_state["Health"] = {"Status": health.get("Status")}
+    return {
+        "Id": doc.get("Id"),
+        "Name": doc.get("Name"),
+        "Image": doc.get("Image"),
+        "Created": doc.get("Created"),
+        "State": out_state,
+        "Config": {"Image": config.get("Image"), "Labels": _visible_labels(config.get("Labels"))},
+    }
+
+
+def project_list_entry(entry: dict) -> dict:
+    """The read-only listing projection of a compose-project container."""
+    return {
+        "Id": entry.get("Id"),
+        "Names": entry.get("Names"),
+        "Image": entry.get("Image"),
+        "ImageID": entry.get("ImageID"),
+        "Created": entry.get("Created"),
+        "State": entry.get("State"),
+        "Status": entry.get("Status"),
+        "Labels": _visible_labels(entry.get("Labels")),
+    }
+
+
+def project_list_path(path: str, project: str) -> str:
+    """GET /containers/json limited to the configured compose project."""
+    return _add_label_filter(path, f"{COMPOSE_PROJECT_LABEL}={project}")

@@ -33,6 +33,7 @@ import pytest
 PROXY_DIR = Path(__file__).resolve().parent.parent
 DOCKER_BIN = shutil.which("docker")
 REAL_SOCK = "/var/run/docker.sock"
+LIVE_PROJECT = "proxy-live-project"
 
 pytestmark = pytest.mark.skipif(
     DOCKER_BIN is None or not os.path.exists(REAL_SOCK),
@@ -59,6 +60,7 @@ def proxy_env(tmp_path_factory):
     rodata.mkdir()
     (rodata / "input.txt").write_text("shared-input\n")
     env["PROXY_READONLY_BIND_PREFIXES"] = str(rodata)
+    env["PROXY_READONLY_COMPOSE_PROJECT"] = LIVE_PROJECT
 
     proc = subprocess.Popen(
         [sys.executable, "proxy.py"],
@@ -461,5 +463,44 @@ class TestContainerNotCreatedByTheProxyIsNotReachable:
             assert _docker(env, "stop", "-t", "10", name).returncode == 0
             assert _docker(env, "rm", "-f", name).returncode == 0
             assert self._direct("inspect", name).returncode != 0
+        finally:
+            self._direct("rm", "-f", name)
+
+
+class TestComposeProjectReadOnlyViewLive:
+    """Through the real proxy and daemon: a container of the configured compose project that the
+    proxy did not create is listed and inspectable as a projection only (no Env, Cmd, Mounts), and
+    every other call on it is refused; it is untouched afterwards."""
+
+    def _direct(self, *args):
+        return subprocess.run([DOCKER_BIN, "-H", f"unix://{REAL_SOCK}", *_labelled(args)],
+                              capture_output=True, text=True, timeout=60)
+
+    def test_project_container_is_read_only(self, proxy_env):
+        env, _ = proxy_env
+        assert self._direct("pull", "-q", "alpine:latest").returncode == 0
+        name = f"proxy-live-project-{uuid.uuid4().hex[:12]}"
+        created = self._direct("run", "-d", "--name", name, "--label", f"com.docker.compose.project={LIVE_PROJECT}",
+                               "--label", "com.docker.compose.service=web", "-e", "TOKEN=live-secret-value",
+                               "alpine:latest", "sleep", "120")
+        assert created.returncode == 0, created.stderr
+        try:
+            ps = _docker(env, "ps", "--filter", f"name={name}", "--format", "{{json .}}")
+            assert ps.returncode == 0 and name in ps.stdout and "live-secret-value" not in ps.stdout, ps.stderr
+            row = json.loads(ps.stdout.strip().splitlines()[0])
+            assert row["Command"] in ("", '""') and row.get("Mounts", "") == ""
+            image = _docker(env, "inspect", "--format", "{{.Image}}", name)
+            assert image.returncode == 0 and image.stdout.strip().startswith("sha256:")
+            full = _docker(env, "inspect", name)
+            assert full.returncode == 0 and "live-secret-value" not in full.stdout
+            doc = json.loads(full.stdout)[0]
+            assert "Env" not in (doc.get("Config") or {}) or not doc["Config"].get("Env")
+            assert not doc.get("Mounts") and not (doc.get("Config") or {}).get("Cmd")
+            for args in (("logs", name), ("stop", "-t", "10", name), ("kill", name)):
+                result = _docker(env, *args)
+                assert result.returncode != 0 and "no such container" in result.stderr.lower(), (args, result.stderr)
+            _docker(env, "rm", "-f", name)
+            state = self._direct("inspect", "-f", "{{.State.Running}}", name)
+            assert state.returncode == 0 and state.stdout.strip() == "true"
         finally:
             self._direct("rm", "-f", name)
