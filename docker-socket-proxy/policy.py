@@ -554,3 +554,95 @@ def evaluate_request(
         return check_create_body(body, policy)
 
     return Decision.allow()
+
+
+# ---------------------------------------------------------------------------
+# Container ownership scoping (v0.9.6)
+# ---------------------------------------------------------------------------
+# Every container created through this proxy gets an owner label; the
+# per-container endpoints only reach containers carrying it, container
+# listings are filtered to them, and inspect responses never carry
+# Config.Env. The proxy (I/O layer) performs the ownership lookup upstream
+# using is_owned() and answers "No such container" (404) otherwise, the same
+# answer as for a container that does not exist.
+
+OWNER_LABEL = "org.omnibioai.owner"
+
+_OWNED_CONTAINER_ENDPOINT = re.compile(
+    r"^/containers/(?P<id>[^/]+)(?:/(?P<op>json|logs|start|stop|kill|wait|attach))?$"
+)
+
+
+def owned_container_id(method: str, path: str) -> Optional[str]:
+    """The container id/name a request acts on, when that request must be
+    limited to owned containers; None for any other request."""
+    bare = _strip_version_prefix(path.split("?", 1)[0])
+    if bare in ("/containers/json", "/containers/create"):
+        return None
+    m = _OWNED_CONTAINER_ENDPOINT.match(bare)
+    if not m:
+        return None
+    op = m.group("op")
+    if op is None and method.upper() != "DELETE":
+        return None
+    return m.group("id")
+
+
+def is_owned(inspect: object, owner: str) -> bool:
+    """True if a container inspect document carries this proxy's owner label."""
+    if not isinstance(inspect, dict):
+        return False
+    labels = ((inspect.get("Config") or {}).get("Labels")) or {}
+    return isinstance(labels, dict) and labels.get(OWNER_LABEL) == owner
+
+
+def label_create_body(raw_body: bytes, owner: str) -> bytes:
+    """The create body with the owner label set (a client-supplied value is
+    overwritten). Call after check_create_body allowed the request."""
+    payload = json.loads(raw_body) if raw_body else {}
+    labels = payload.get("Labels")
+    if not isinstance(labels, dict):
+        labels = {}
+    labels[OWNER_LABEL] = owner
+    payload["Labels"] = labels
+    return json.dumps(payload).encode()
+
+
+def scope_list_path(path: str, owner: str) -> str:
+    """GET /containers/json with a label filter for the owner added to the
+    caller's filters (Docker ANDs label filters)."""
+    from urllib.parse import parse_qsl, quote, urlencode
+
+    base, _, query = path.partition("?")
+    params = [(k, v) for k, v in parse_qsl(query, keep_blank_values=True) if k != "filters"]
+    filters: dict = {}
+    for k, v in parse_qsl(query, keep_blank_values=True):
+        if k == "filters" and v:
+            try:
+                parsed = json.loads(v)
+            except ValueError:
+                parsed = {}
+            if isinstance(parsed, dict):
+                filters = parsed
+    label = filters.get("label")
+    wanted = f"{OWNER_LABEL}={owner}"
+    if isinstance(label, dict):  # legacy {"value": true} map form
+        label = [k for k, on in label.items() if on]
+    labels = [x for x in (label or []) if isinstance(x, str)]
+    if wanted not in labels:
+        labels.append(wanted)
+    filters["label"] = labels
+    params.append(("filters", json.dumps(filters, separators=(",", ":"))))
+    return base + "?" + urlencode(params, quote_via=quote)
+
+
+def redact_inspect(raw_body: bytes) -> bytes:
+    """A container inspect response with Config.Env emptied."""
+    try:
+        doc = json.loads(raw_body)
+    except (ValueError, UnicodeDecodeError):
+        return raw_body
+    if isinstance(doc, dict) and isinstance(doc.get("Config"), dict) and "Env" in doc["Config"]:
+        doc["Config"]["Env"] = []
+        return json.dumps(doc).encode()
+    return raw_body

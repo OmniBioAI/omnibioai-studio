@@ -33,7 +33,16 @@ import os
 import re
 from typing import Dict, Optional, Tuple
 
-from policy import CreatePolicy, evaluate_request
+from policy import (
+    CreatePolicy,
+    _strip_version_prefix,
+    evaluate_request,
+    is_owned,
+    label_create_body,
+    owned_container_id,
+    redact_inspect,
+    scope_list_path,
+)
 
 logging.basicConfig(
     level=os.environ.get("PROXY_LOG_LEVEL", "INFO"),
@@ -58,6 +67,14 @@ _ALLOWED_NAMED_VOLUMES = tuple(
 _READONLY_BIND_PREFIXES = tuple(
     p for p in os.environ.get("PROXY_READONLY_BIND_PREFIXES", "").split(",") if p
 )
+# Containers created through this proxy carry org.omnibioai.owner=<this value>
+# (policy.OWNER_LABEL); only those can be inspected, followed, stopped,
+# killed, waited on, attached to or removed through it, and listings show
+# only them.
+OWNER = os.environ.get("PROXY_OWNER_LABEL_VALUE", "omnibioai-studio-docker-socket-proxy")
+_VERSION_PREFIX = re.compile(r"^/v[0-9]+\.[0-9]+")
+_INSPECT_PATH = re.compile(r"^/containers/[^/]+/json$")
+
 _POLICY = CreatePolicy(
     allowed_bind_prefixes=_ALLOWED_BIND_PREFIXES,
     allowed_named_volumes=_ALLOWED_NAMED_VOLUMES,
@@ -101,6 +118,80 @@ def _with_content_length(raw_headers: bytes, length: int) -> bytes:
         for line in lines[1:]
     ]
     return "\r\n".join(out).encode("iso-8859-1")
+
+
+def _not_found_response(container: str) -> bytes:
+    """What the daemon answers for a missing container; also used for one
+    this proxy did not create, so the two cases look the same."""
+    body = json.dumps({"message": f"No such container: {container}"}).encode()
+    return (
+        b"HTTP/1.1 404 Not Found\r\n"
+        b"Content-Type: application/json\r\n"
+        b"Connection: close\r\n"
+        b"Content-Length: " + str(len(body)).encode() + b"\r\n"
+        b"\r\n" + body
+    )
+
+
+def _with_request_target(raw_headers: bytes, target: str) -> bytes:
+    """raw_headers with the request line's target replaced."""
+    text = raw_headers.decode("iso-8859-1")
+    first, _, rest = text.partition("\r\n")
+    method, _, tail = first.partition(" ")
+    version = tail.rsplit(" ", 1)[-1]
+    return f"{method} {target} {version}\r\n{rest}".encode("iso-8859-1")
+
+
+async def _read_body(reader: asyncio.StreamReader, headers: Dict[str, str]) -> bytes:
+    """One HTTP message body (Content-Length, chunked, or close-delimited)."""
+    length = _int_header(headers, "content-length")
+    if length is not None:
+        return await _read_exact(reader, length)
+    if "chunked" in headers.get("transfer-encoding", "").lower():
+        out = b""
+        while True:
+            size = int((await reader.readline()).split(b";", 1)[0].strip() or b"0", 16)
+            if size == 0:
+                while (await reader.readline()) not in (b"\r\n", b"\n", b""):
+                    pass
+                return out
+            out += await _read_exact(reader, size)
+            await _read_exact(reader, 2)
+    return await reader.read()
+
+
+async def _owned_by_this_proxy(version_prefix: str, container: str) -> bool:
+    """Inspects the container upstream and checks the owner label. Any
+    failure (missing container, unreadable answer) counts as not owned."""
+    writer = None
+    try:
+        reader, writer = await asyncio.open_unix_connection(UPSTREAM_SOCKET)
+        writer.write(f"GET {version_prefix}/containers/{container}/json HTTP/1.1\r\n"
+                     f"Host: docker\r\nConnection: close\r\n\r\n".encode("iso-8859-1"))
+        await writer.drain()
+        _, status_line, headers = await _read_headers(reader)
+        body = await _read_body(reader, headers)
+        if _status_code(status_line) != 200:
+            return False
+        return is_owned(json.loads(body), OWNER)
+    except (OSError, ValueError, asyncio.IncompleteReadError):
+        return False
+    finally:
+        if writer is not None:
+            writer.close()
+
+
+async def _relay_redacted_inspect(upstream_reader: asyncio.StreamReader, client_writer: asyncio.StreamWriter) -> None:
+    """Relays a container inspect response with Config.Env removed."""
+    raw_headers, status_line, headers = await _read_headers(upstream_reader)
+    body = await _read_body(upstream_reader, headers)
+    if _status_code(status_line) == 200:
+        body = redact_inspect(body)
+    lines = [line for line in raw_headers.decode("iso-8859-1").split("\r\n")[1:]
+             if line and not line.lower().startswith(("content-length:", "transfer-encoding:", "connection:"))]
+    head = "\r\n".join([status_line, *lines, f"Content-Length: {len(body)}", "Connection: close", "", ""])
+    client_writer.write(head.encode("iso-8859-1") + body)
+    await client_writer.drain()
 
 
 def _deny_response(reason: str) -> bytes:
@@ -306,6 +397,26 @@ async def handle_client(client_reader: asyncio.StreamReader, client_writer: asyn
             await client_writer.drain()
             return
 
+        bare = _strip_version_prefix(path.split("?", 1)[0])
+        m = _VERSION_PREFIX.match(path)
+        version_prefix = m.group(0) if m else ""
+        container = owned_container_id(method, path)
+        if container is not None and not await _owned_by_this_proxy(version_prefix, container):
+            log.warning("DENY %s %s -- container not created through this proxy (or missing)", method, path)
+            client_writer.write(_not_found_response(container))
+            await client_writer.drain()
+            return
+
+        if decision.body is not None:
+            body = decision.body
+        if method.upper() == "POST" and bare == "/containers/create":
+            body = label_create_body(body, OWNER)
+        if body or decision.body is not None:
+            raw_headers = _with_content_length(raw_headers, len(body))
+        if method.upper() == "GET" and bare == "/containers/json":
+            path = scope_list_path(path, OWNER)
+            raw_headers = _with_request_target(raw_headers, path)
+
         log.info("ALLOW %s %s", method, path)
         try:
             upstream_reader, upstream_writer = await asyncio.open_unix_connection(UPSTREAM_SOCKET)
@@ -314,13 +425,13 @@ async def handle_client(client_reader: asyncio.StreamReader, client_writer: asyn
             await client_writer.drain()
             return
 
-        if decision.body is not None:
-            body = decision.body
-            raw_headers = _with_content_length(raw_headers, len(body))
         upstream_writer.write(raw_headers + body)
         await upstream_writer.drain()
 
-        await _relay_response(upstream_reader, client_writer, upstream_writer, client_reader)
+        if method.upper() == "GET" and _INSPECT_PATH.match(bare):
+            await _relay_redacted_inspect(upstream_reader, client_writer)
+        else:
+            await _relay_response(upstream_reader, client_writer, upstream_writer, client_reader)
 
     except (ConnectionError, asyncio.IncompleteReadError):
         pass
