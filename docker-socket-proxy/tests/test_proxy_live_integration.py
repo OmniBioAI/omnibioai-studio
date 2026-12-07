@@ -94,11 +94,23 @@ def proxy_env(tmp_path_factory):
         proc.wait(timeout=5)
 
 
+# Every container this suite creates carries this label, so cleanup can remove exactly
+# what the suite made (and nothing else on a shared daemon).
+SUITE_LABEL = "org.omnibioai.suite=proxy-live"
+
+
+def _labelled(args):
+    args = list(args)
+    if args and args[0] in ("run", "create"):
+        args[1:1] = ["--label", SUITE_LABEL]
+    return args
+
+
 def _docker(env, *args, timeout=30):
     """Runs the docker CLI with the given environment (whose DOCKER_HOST points at the
     proxy socket) and captures its output."""
     return subprocess.run(
-        [DOCKER_BIN, *args],
+        [DOCKER_BIN, *_labelled(args)],
         env=env,
         capture_output=True,
         text=True,
@@ -398,3 +410,56 @@ class TestReadOnlyBindPrefixLive:
         assert "WRITE-SUCCEEDED" not in result.stdout
         assert not (rodata / "written").exists()
         assert (workdir / "copied.txt").read_text() == "shared-input\n"
+
+
+class TestContainerNotCreatedByTheProxyIsNotReachable:
+    """Through the real proxy and daemon, with the same docker CLI the services use: a container
+    created directly on the daemon (no owner label) cannot be inspected, stopped, killed or
+    removed through the proxy -- the CLI sees it as missing -- and it is still there afterwards.
+    A container the proxy created carries its label and can be managed."""
+
+    def _direct(self, *args):
+        return subprocess.run([DOCKER_BIN, "-H", f"unix://{REAL_SOCK}", *_labelled(args)],
+                              capture_output=True, text=True, timeout=60)
+
+    def test_foreign_container_is_not_found_and_untouched(self, proxy_env):
+        env, _ = proxy_env
+        assert self._direct("pull", "-q", "alpine:latest").returncode == 0
+        name = f"proxy-live-foreign-{uuid.uuid4().hex[:12]}"
+        created = self._direct("run", "-d", "--name", name, "alpine:latest", "sleep", "120")
+        assert created.returncode == 0, created.stderr
+        try:
+            # Untyped `inspect` (as TES calls it) fails and shows nothing: the container lookup is
+            # answered "not found", and the CLI's fall-back lookups of other object types are not
+            # allowed through this proxy either.
+            inspect = _docker(env, "inspect", "-f", "{{.State.Status}}", name)
+            assert inspect.returncode != 0 and inspect.stdout.strip() == "", (inspect.stdout, inspect.stderr)
+            typed = _docker(env, "container", "inspect", "-f", "{{.State.Status}}", name)
+            assert typed.returncode != 0 and "no such container" in typed.stderr.lower(), typed.stderr
+            for args in (("stop", "-t", "10", name), ("kill", name)):
+                result = _docker(env, *args)
+                assert result.returncode != 0 and "no such container" in result.stderr.lower(), (args, result.stderr)
+            # `rm -f` treats "no such container" as already gone (exit 0) -- but nothing is removed.
+            _docker(env, "rm", "-f", name)
+            ps = _docker(env, "ps", "-a", "--filter", f"name={name}", "-q")
+            assert ps.returncode == 0 and ps.stdout.strip() == ""          # not listed through the proxy
+            state = self._direct("inspect", "-f", "{{.State.Running}}", name)
+            assert state.returncode == 0 and state.stdout.strip() == "true"  # still running, untouched
+        finally:
+            self._direct("rm", "-f", name)
+
+    def test_own_container_is_labelled_and_manageable(self, proxy_env):
+        env, _ = proxy_env
+        name = _unique_container_name()
+        run = _docker(env, "run", "-d", "--name", name, "alpine:latest", "sleep", "120")
+        assert run.returncode == 0, run.stderr
+        try:
+            label = _docker(env, "inspect", "-f", '{{index .Config.Labels "org.omnibioai.owner"}}', name)
+            assert label.returncode == 0 and label.stdout.strip() == "omnibioai-studio-docker-socket-proxy"
+            env_seen = _docker(env, "inspect", "-f", "{{json .Config.Env}}", name)
+            assert env_seen.returncode == 0 and env_seen.stdout.strip() == "[]"
+            assert _docker(env, "stop", "-t", "10", name).returncode == 0
+            assert _docker(env, "rm", "-f", name).returncode == 0
+            assert self._direct("inspect", name).returncode != 0
+        finally:
+            self._direct("rm", "-f", name)

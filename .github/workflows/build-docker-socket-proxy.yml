@@ -53,7 +53,8 @@ jobs:
         # (see the #265 PR history for that verification).
         run: |
           python3 -m pip install --quiet pytest
-          cd docker-socket-proxy && python3 -m pytest tests/test_policy.py -q
+          cd docker-socket-proxy && python3 -m pytest tests/test_policy.py tests/test_policy_create_hardening.py \
+            tests/test_policy_owner_scope.py tests/test_proxy_owner_scope.py tests/test_proxy_connection_handling.py -q
 
       - name: Log in to GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin

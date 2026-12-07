@@ -379,6 +379,11 @@ services:
     environment:
       PROXY_LISTEN_SOCKET: /var/run/proxy-socket/docker.sock
       DOCKER_SOCK_PATH: /var/run/docker-real.sock
+      # v0.9.6: containers created through this proxy are labelled
+      # org.omnibioai.owner=<this value>; only those can be inspected, followed,
+      # stopped, killed, waited on, attached to or removed through it, listings
+      # show only them, and inspect never returns Config.Env (policy.py).
+      PROXY_OWNER_LABEL_VALUE: omnibioai-studio-docker-socket-proxy
       # #265: matches docker-compose.yml's own three real bind-mount
       # prefixes (ml_utils.py's run_dir under WORK_DIR, the model
       # registry root under MACHINE_DIR/data, and the ML cache dir) --
