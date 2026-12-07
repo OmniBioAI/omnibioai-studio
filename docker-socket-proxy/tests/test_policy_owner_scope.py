@@ -52,6 +52,16 @@ def test_listing_is_filtered_to_owned_containers():
     assert parse_qs(urlsplit(scope_list_path("/containers/json?all=1", OWNER)).query)["all"] == ["1"]
 
 
+def test_listing_filter_keeps_the_callers_filter_form():
+    """The docker CLI sends {"name": {"x": true}}; the daemon refuses a mix of that and list form."""
+    f = _filters(scope_list_path('/containers/json?all=1&filters={"name":{"nxf":true}}', OWNER))
+    assert f == {"name": {"nxf": True}, "label": {f"{OWNER_LABEL}={OWNER}": True}}
+    f = _filters(scope_list_path('/containers/json?filters={"label":{"x=1":true}}', OWNER))
+    assert f == {"label": {"x=1": True, f"{OWNER_LABEL}={OWNER}": True}}
+    f = _filters(scope_list_path('/containers/json?filters={"status":["running"]}', OWNER))
+    assert f == {"status": ["running"], "label": [f"{OWNER_LABEL}={OWNER}"]}
+
+
 def test_inspect_never_returns_env():
     raw = json.dumps({"Config": {"Env": ["SECRET=1"], "Labels": {}}, "State": {"Running": True}}).encode()
     doc = json.loads(redact_inspect(raw))
@@ -75,24 +85,24 @@ def _create(text: str):
     return check_create_body(text.encode(), _POLICY)
 
 
-def test_a_lowercase_hostconfig_is_refused():
+def test_a_field_name_that_is_not_exact_is_refused():
     d = _create('{"Image":"alpine","hostconfig":{"Privileged":true}}')
     assert not d.allowed and "'hostconfig' is not a Docker field name" in d.reason
 
 
-def test_a_repeated_hostconfig_is_refused():
+def test_a_repeated_field_is_refused():
     d = _create('{"Image":"alpine","HostConfig":{"Privileged":true},"HostConfig":{"NetworkMode":"none"}}')
     assert not d.allowed and "repeats the key 'HostConfig'" in d.reason
 
 
-def test_labels_and_lowercase_labels_cannot_override_the_owner_label():
+def test_the_owner_label_cannot_be_replaced_through_label_fields():
     d = _create('{"Image":"alpine","Labels":{},"labels":{"%s":"spoofed"}}' % OWNER_LABEL)
     assert not d.allowed and "'labels'" in d.reason
     d = _create('{"Image":"alpine","Labels":{"%s":"a"},"Labels":{"%s":"b"}}' % (OWNER_LABEL, OWNER_LABEL))
     assert not d.allowed and "repeats the key 'Labels'" in d.reason
 
 
-def test_misspelled_or_unknown_fields_are_refused_at_every_level():
+def test_field_names_are_checked_at_every_level():
     for body, field in [
         ('{"Image":"a","HostConfig":{"privileged":true}}', "HostConfig.privileged"),
         ('{"Image":"a","HostConfig":{"Mounts":[{"type":"volume","Source":"x","Target":"/x"}]}}', "HostConfig.Mounts[0].type"),

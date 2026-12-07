@@ -364,15 +364,12 @@ def _is_allowed_named_volume(source: str, allowed_volumes: tuple) -> bool:
 # ---------------------------------------------------------------------------
 # Strict /containers/create body parsing
 # ---------------------------------------------------------------------------
-# The daemon decodes the body with Go's encoding/json: field names match
-# case-insensitively and a repeated key is applied on top of the first. A
-# check that reads only the canonical spelling ("HostConfig") would miss a
-# "hostconfig" the daemon still honours, and Python keeps only the last of two
-# identical keys while the daemon merges both. So the body is accepted only if
-# no object has a repeated key and every key of every Docker struct object is
-# spelled exactly as the Docker field (Engine API v1.43+). Free-form maps
-# (labels, ports, log options, ...) keep arbitrary keys; their values are
-# still checked when they are Docker structs.
+# Field names must be exact and unique: the body is accepted only if no
+# object repeats a key and every key of every Docker struct object matches a
+# Docker field name exactly (Engine API v1.43+), so the checks below see the
+# body exactly as the daemon will apply it. Free-form maps (labels, ports,
+# log options, ...) keep arbitrary keys; their values are still checked when
+# they are Docker structs.
 
 class _MapOf:
     def __init__(self, value=None):
@@ -762,13 +759,18 @@ def scope_list_path(path: str, owner: str) -> str:
                 parsed = {}
             if isinstance(parsed, dict):
                 filters = parsed
-    label = filters.get("label")
+    # The daemon accepts filters either as {"key": ["v", ...]} or as {"key": {"v": true}} (the form
+    # the docker CLI sends), but not a mix of both, so the owner label is added in the caller's form.
     wanted = f"{OWNER_LABEL}={owner}"
-    if isinstance(label, dict):  # legacy {"value": true} map form
-        label = [k for k, on in label.items() if on]
-    labels = [x for x in (label or []) if isinstance(x, str)]
-    if wanted not in labels:
-        labels.append(wanted)
+    map_form = any(isinstance(v, dict) for v in filters.values())
+    label = filters.get("label")
+    if map_form:
+        labels = dict(label) if isinstance(label, dict) else {x: True for x in (label or []) if isinstance(x, str)}
+        labels[wanted] = True
+    else:
+        labels = [x for x in (label or []) if isinstance(x, str)]
+        if wanted not in labels:
+            labels.append(wanted)
     filters["label"] = labels
     params.append(("filters", json.dumps(filters, separators=(",", ":"))))
     return base + "?" + urlencode(params, quote_via=quote)
