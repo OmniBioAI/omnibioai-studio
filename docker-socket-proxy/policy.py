@@ -98,6 +98,7 @@ _ALLOWED_ENDPOINTS = [
     ("GET",    re.compile(rf"^{_V}/containers/[^/]+/logs$")),
     ("POST",   re.compile(rf"^{_V}/containers/[^/]+/start$")),
     ("POST",   re.compile(rf"^{_V}/containers/[^/]+/stop$")),
+    ("POST",   re.compile(rf"^{_V}/containers/[^/]+/restart$")),
     ("POST",   re.compile(rf"^{_V}/containers/[^/]+/kill$")),
     ("POST",   re.compile(rf"^{_V}/containers/[^/]+/wait$")),
     ("POST",   re.compile(rf"^{_V}/containers/[^/]+/attach$")),
@@ -704,7 +705,7 @@ def evaluate_request(
 OWNER_LABEL = "org.omnibioai.owner"
 
 _OWNED_CONTAINER_ENDPOINT = re.compile(
-    r"^/containers/(?P<id>[^/]+)(?:/(?P<op>json|logs|start|stop|kill|wait|attach))?$"
+    r"^/containers/(?P<id>[^/]+)(?:/(?P<op>json|logs|start|stop|restart|kill|wait|attach))?$"
 )
 
 
@@ -882,3 +883,46 @@ def project_list_entry(entry: dict) -> dict:
 def project_list_path(path: str, project: str) -> str:
     """GET /containers/json limited to the configured compose project."""
     return _add_label_filter(path, f"{COMPOSE_PROJECT_LABEL}={project}")
+
+
+# ---------------------------------------------------------------------------
+# Workspace IDE containers of the compose project
+# ---------------------------------------------------------------------------
+# The launcher starts, stops and restarts the workspace IDE containers. For
+# containers of the configured compose project whose compose service is one of
+# the configured IDE services (exact match on both labels, never by name),
+# exactly those three calls are allowed; everything else on them stays as for
+# any other project container. Their inspect projection additionally carries
+# the GPU request fields the launcher's GPU check reads, and nothing else of
+# HostConfig.
+
+COMPOSE_SERVICE_LABEL = "com.docker.compose.service"
+IDE_OPERATIONS = frozenset({"start", "stop", "restart"})
+
+
+def container_operation(path: str) -> Optional[str]:
+    """'start', 'stop', 'json', ... for a per-container path; None for anything else."""
+    bare = _strip_version_prefix(path.split("?", 1)[0])
+    m = _OWNED_CONTAINER_ENDPOINT.match(bare)
+    return m.group("op") if m else None
+
+
+def is_ide_container(labels: object, project: str, ide_services: frozenset) -> bool:
+    """True for a container of the configured project whose compose service is a configured IDE."""
+    return (in_project(labels, project) and isinstance(labels, dict)
+            and labels.get(COMPOSE_SERVICE_LABEL) in ide_services)
+
+
+def ide_gpu_fields(doc: dict) -> dict:
+    """{"HostConfig": {"DeviceRequests": [...]}} with only Driver, Count, Capabilities and the
+    number of DeviceIDs (as placeholders) of each request."""
+    host = doc.get("HostConfig") if isinstance(doc.get("HostConfig"), dict) else {}
+    requests = host.get("DeviceRequests") if isinstance(host.get("DeviceRequests"), list) else []
+    out = []
+    for r in requests:
+        if not isinstance(r, dict):
+            continue
+        ids = r.get("DeviceIDs") if isinstance(r.get("DeviceIDs"), list) else []
+        out.append({"Driver": r.get("Driver"), "Count": r.get("Count"),
+                    "Capabilities": r.get("Capabilities"), "DeviceIDs": ["*"] * len(ids)})
+    return {"HostConfig": {"DeviceRequests": out}}
