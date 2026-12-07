@@ -361,17 +361,155 @@ def _is_allowed_named_volume(source: str, allowed_volumes: tuple) -> bool:
     return source in allowed_volumes
 
 
+# ---------------------------------------------------------------------------
+# Strict /containers/create body parsing
+# ---------------------------------------------------------------------------
+# The daemon decodes the body with Go's encoding/json: field names match
+# case-insensitively and a repeated key is applied on top of the first. A
+# check that reads only the canonical spelling ("HostConfig") would miss a
+# "hostconfig" the daemon still honours, and Python keeps only the last of two
+# identical keys while the daemon merges both. So the body is accepted only if
+# no object has a repeated key and every key of every Docker struct object is
+# spelled exactly as the Docker field (Engine API v1.43+). Free-form maps
+# (labels, ports, log options, ...) keep arbitrary keys; their values are
+# still checked when they are Docker structs.
+
+class _MapOf:
+    def __init__(self, value=None):
+        self.value = value
+
+
+class _ListOf:
+    def __init__(self, value=None):
+        self.value = value
+
+
+_PORT_BINDING = {"HostIp": None, "HostPort": None}
+_THROTTLE_DEVICE = {"Path": None, "Rate": None}
+_WEIGHT_DEVICE = {"Path": None, "Weight": None}
+_ENDPOINT_SETTINGS = {
+    "IPAMConfig": {"IPv4Address": None, "IPv6Address": None, "LinkLocalIPs": None},
+    "Links": None, "Aliases": None, "MacAddress": None, "DriverOpts": _MapOf(), "GwPriority": None,
+    "NetworkID": None, "EndpointID": None, "Gateway": None, "IPAddress": None, "IPPrefixLen": None,
+    "IPv6Gateway": None, "GlobalIPv6Address": None, "GlobalIPv6PrefixLen": None, "DNSNames": None,
+}
+_MOUNT = {
+    "Type": None, "Source": None, "Target": None, "ReadOnly": None, "Consistency": None,
+    "BindOptions": {"Propagation": None, "NonRecursive": None, "CreateMountpoint": None,
+                    "ReadOnlyNonRecursive": None, "ReadOnlyForceRecursive": None},
+    "VolumeOptions": {"NoCopy": None, "Labels": _MapOf(), "Subpath": None,
+                      "DriverConfig": {"Name": None, "Options": _MapOf()}},
+    "ImageOptions": {"Subpath": None},
+    "TmpfsOptions": {"SizeBytes": None, "Mode": None, "Options": None},
+}
+_HOST_CONFIG = {
+    "Binds": None, "ContainerIDFile": None, "LogConfig": {"Type": None, "Config": _MapOf()},
+    "NetworkMode": None, "PortBindings": _MapOf(_ListOf(_PORT_BINDING)),
+    "RestartPolicy": {"Name": None, "MaximumRetryCount": None}, "AutoRemove": None, "VolumeDriver": None,
+    "VolumesFrom": None, "ConsoleSize": None, "Annotations": _MapOf(), "CapAdd": None, "CapDrop": None,
+    "CgroupnsMode": None, "Dns": None, "DnsOptions": None, "DnsSearch": None, "ExtraHosts": None,
+    "GroupAdd": None, "IpcMode": None, "Cgroup": None, "Links": None, "OomScoreAdj": None, "PidMode": None,
+    "Privileged": None, "PublishAllPorts": None, "ReadonlyRootfs": None, "SecurityOpt": None,
+    "StorageOpt": _MapOf(), "Tmpfs": _MapOf(), "UTSMode": None, "UsernsMode": None, "ShmSize": None,
+    "Sysctls": _MapOf(), "Runtime": None, "Isolation": None,
+    # Resources (inline in HostConfig)
+    "CpuShares": None, "Memory": None, "NanoCpus": None, "CgroupParent": None, "BlkioWeight": None,
+    "BlkioWeightDevice": _ListOf(_WEIGHT_DEVICE), "BlkioDeviceReadBps": _ListOf(_THROTTLE_DEVICE),
+    "BlkioDeviceWriteBps": _ListOf(_THROTTLE_DEVICE), "BlkioDeviceReadIOps": _ListOf(_THROTTLE_DEVICE),
+    "BlkioDeviceWriteIOps": _ListOf(_THROTTLE_DEVICE), "CpuPeriod": None, "CpuQuota": None,
+    "CpuRealtimePeriod": None, "CpuRealtimeRuntime": None, "CpusetCpus": None, "CpusetMems": None,
+    "Devices": _ListOf({"PathOnHost": None, "PathInContainer": None, "CgroupPermissions": None}),
+    "DeviceCgroupRules": None,
+    "DeviceRequests": _ListOf({"Driver": None, "Count": None, "DeviceIDs": None, "Capabilities": None,
+                               "Options": _MapOf()}),
+    "KernelMemory": None, "KernelMemoryTCP": None, "MemoryReservation": None, "MemorySwap": None,
+    "MemorySwappiness": None, "OomKillDisable": None, "PidsLimit": None,
+    "Ulimits": _ListOf({"Name": None, "Soft": None, "Hard": None}), "CpuCount": None, "CpuPercent": None,
+    "IOMaximumIOps": None, "IOMaximumBandwidth": None,
+    "Mounts": _ListOf(_MOUNT), "MaskedPaths": None, "ReadonlyPaths": None, "Init": None,
+}
+_CREATE_BODY = {
+    "Hostname": None, "Domainname": None, "User": None, "AttachStdin": None, "AttachStdout": None,
+    "AttachStderr": None, "ExposedPorts": _MapOf(), "Tty": None, "OpenStdin": None, "StdinOnce": None,
+    "Env": None, "Cmd": None,
+    "Healthcheck": {"Test": None, "Interval": None, "Timeout": None, "StartPeriod": None,
+                    "StartInterval": None, "Retries": None},
+    "ArgsEscaped": None, "Image": None, "Volumes": _MapOf(), "WorkingDir": None, "Entrypoint": None,
+    "NetworkDisabled": None, "MacAddress": None, "OnBuild": None, "Labels": _MapOf(), "StopSignal": None,
+    "StopTimeout": None, "Shell": None,
+    "HostConfig": _HOST_CONFIG,
+    "NetworkingConfig": {"EndpointsConfig": _MapOf(_ENDPOINT_SETTINGS)},
+}
+
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _no_duplicate_keys(pairs):
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise _DuplicateKey(key)
+        out[key] = value
+    return out
+
+
+def _key_error(value, schema, path: str) -> Optional[str]:
+    """The first key that is not an exact Docker field name, or None."""
+    if schema is None or value is None:
+        return None
+    if isinstance(schema, _MapOf):
+        if not isinstance(value, dict):
+            return None
+        for k, v in value.items():
+            err = _key_error(v, schema.value, f"{path}[{k!r}]")
+            if err:
+                return err
+        return None
+    if isinstance(schema, _ListOf):
+        if not isinstance(value, list):
+            return None
+        for i, v in enumerate(value):
+            err = _key_error(v, schema.value, f"{path}[{i}]")
+            if err:
+                return err
+        return None
+    if not isinstance(value, dict):
+        return None
+    for k, v in value.items():
+        if k not in schema:
+            return f"{path + '.' if path else ''}{k}"
+        err = _key_error(v, schema[k], f"{path + '.' if path else ''}{k}")
+        if err:
+            return err
+    return None
+
+
+def parse_create_body(raw_body: bytes):
+    """(payload, None) for an acceptable body, else (None, reason)."""
+    try:
+        payload = json.loads(raw_body, object_pairs_hook=_no_duplicate_keys)
+    except _DuplicateKey as exc:
+        return None, f"/containers/create body repeats the key {exc.args[0]!r}"
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return None, "/containers/create body is not valid JSON"
+    if not isinstance(payload, dict):
+        return None, "/containers/create body must be a JSON object"
+    bad = _key_error(payload, _CREATE_BODY, "")
+    if bad:
+        return None, f"/containers/create body field {bad!r} is not a Docker field name (exact spelling required)"
+    return payload, None
+
+
+
 def check_create_body(raw_body: bytes, policy: CreatePolicy) -> Decision:
     if not raw_body:
         return Decision.allow()  # a create call must have a body in practice; nothing to inspect
 
-    try:
-        payload = json.loads(raw_body)
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        return Decision.deny("/containers/create body is not valid JSON")
-
-    if not isinstance(payload, dict):
-        return Decision.deny("/containers/create body must be a JSON object")
+    payload, problem = parse_create_body(raw_body)
+    if problem:
+        return Decision.deny(problem)
 
     host_config = payload.get("HostConfig") or {}
     if not isinstance(host_config, dict):
@@ -637,12 +775,34 @@ def scope_list_path(path: str, owner: str) -> str:
 
 
 def redact_inspect(raw_body: bytes) -> bytes:
-    """A container inspect response with Config.Env emptied."""
-    try:
-        doc = json.loads(raw_body)
-    except (ValueError, UnicodeDecodeError):
-        return raw_body
-    if isinstance(doc, dict) and isinstance(doc.get("Config"), dict) and "Env" in doc["Config"]:
+    """A container inspect response with Config.Env emptied. Raises
+    ValueError for a body that is not a JSON object (the proxy answers 502
+    instead of relaying something it could not redact)."""
+    doc = json.loads(raw_body)
+    if not isinstance(doc, dict):
+        raise ValueError("container inspect response is not a JSON object")
+    if isinstance(doc.get("Config"), dict) and "Env" in doc["Config"]:
         doc["Config"]["Env"] = []
-        return json.dumps(doc).encode()
-    return raw_body
+    return json.dumps(doc).encode()
+
+
+def framing_error(raw_headers: bytes) -> Optional[str]:
+    """Why a request's framing is refused, or None. Only a single, plain
+    Content-Length is accepted: Transfer-Encoding (in any form) and repeated
+    or non-numeric Content-Length headers could make this proxy and the
+    daemon read different request bodies."""
+    lengths = []
+    for line in raw_headers.decode("iso-8859-1").split("\r\n")[1:]:
+        name, sep, value = line.partition(":")
+        if not sep:
+            continue
+        name = name.strip().lower()
+        if name == "transfer-encoding":
+            return "Transfer-Encoding is not accepted on requests"
+        if name == "content-length":
+            lengths.append(value.strip())
+    if len(lengths) > 1:
+        return "more than one Content-Length header"
+    if lengths and not re.fullmatch(r"[0-9]{1,12}", lengths[0]):
+        return f"invalid Content-Length {lengths[0]!r}"
+    return None

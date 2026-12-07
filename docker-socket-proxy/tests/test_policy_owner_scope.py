@@ -56,4 +56,81 @@ def test_inspect_never_returns_env():
     raw = json.dumps({"Config": {"Env": ["SECRET=1"], "Labels": {}}, "State": {"Running": True}}).encode()
     doc = json.loads(redact_inspect(raw))
     assert doc["Config"]["Env"] == [] and doc["State"] == {"Running": True}
-    assert redact_inspect(b"not json") == b"not json"
+    for bad in (b"not json", b"[]", b'"x"'):
+        try:
+            redact_inspect(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"{bad!r} was relayed unredacted")
+
+
+# ── strict create-body parsing ───────────────────────────────────────────────
+
+from policy import CreatePolicy, check_create_body  # noqa: E402
+
+_POLICY = CreatePolicy(allowed_bind_prefixes=("/app/work",))
+
+
+def _create(text: str):
+    return check_create_body(text.encode(), _POLICY)
+
+
+def test_a_lowercase_hostconfig_is_refused():
+    d = _create('{"Image":"alpine","hostconfig":{"Privileged":true}}')
+    assert not d.allowed and "'hostconfig' is not a Docker field name" in d.reason
+
+
+def test_a_repeated_hostconfig_is_refused():
+    d = _create('{"Image":"alpine","HostConfig":{"Privileged":true},"HostConfig":{"NetworkMode":"none"}}')
+    assert not d.allowed and "repeats the key 'HostConfig'" in d.reason
+
+
+def test_labels_and_lowercase_labels_cannot_override_the_owner_label():
+    d = _create('{"Image":"alpine","Labels":{},"labels":{"%s":"spoofed"}}' % OWNER_LABEL)
+    assert not d.allowed and "'labels'" in d.reason
+    d = _create('{"Image":"alpine","Labels":{"%s":"a"},"Labels":{"%s":"b"}}' % (OWNER_LABEL, OWNER_LABEL))
+    assert not d.allowed and "repeats the key 'Labels'" in d.reason
+
+
+def test_misspelled_or_unknown_fields_are_refused_at_every_level():
+    for body, field in [
+        ('{"Image":"a","HostConfig":{"privileged":true}}', "HostConfig.privileged"),
+        ('{"Image":"a","HostConfig":{"Mounts":[{"type":"volume","Source":"x","Target":"/x"}]}}', "HostConfig.Mounts[0].type"),
+        ('{"Image":"a","HostConfig":{"LogConfig":{"type":"json-file"}}}', "HostConfig.LogConfig.type"),
+        ('{"Image":"a","NetworkingConfig":{"EndpointsConfig":{"bridge":{"ipamconfig":{}}}}}', "ipamconfig"),
+        ('{"Image":"a","SomethingNew":1}', "SomethingNew"),
+    ]:
+        d = _create(body)
+        assert not d.allowed and field in d.reason, (body, d.reason)
+
+
+def test_duplicates_inside_free_form_maps_are_refused_too():
+    d = _create('{"Image":"a","Labels":{"x":"1","x":"2"}}')
+    assert not d.allowed and "repeats the key 'x'" in d.reason
+
+
+def test_free_form_map_keys_and_a_typical_cli_body_are_accepted():
+    body = {
+        "Hostname": "", "Domainname": "", "User": "", "AttachStdin": False, "AttachStdout": True,
+        "AttachStderr": True, "ExposedPorts": {"80/tcp": {}}, "Tty": False, "OpenStdin": False, "StdinOnce": False,
+        "Env": ["A=1"], "Cmd": ["true"], "Image": "alpine:latest", "Volumes": {"/data": {}}, "WorkingDir": "",
+        "Entrypoint": None, "OnBuild": None, "Labels": {"com.example.any-Key": "v"},
+        "HostConfig": {"Binds": ["/app/work/run:/work"], "ContainerIDFile": "", "LogConfig": {"Type": "", "Config": {"max-size": "1m"}},
+                       "NetworkMode": "none", "PortBindings": {"80/tcp": [{"HostIp": "", "HostPort": ""}]},
+                       "RestartPolicy": {"Name": "no", "MaximumRetryCount": 0}, "AutoRemove": True, "VolumeDriver": "",
+                       "VolumesFrom": None, "ConsoleSize": [0, 0], "CapAdd": None, "CapDrop": None, "CgroupnsMode": "",
+                       "Dns": [], "DnsOptions": [], "DnsSearch": [], "ExtraHosts": None, "GroupAdd": None, "IpcMode": "",
+                       "Cgroup": "", "Links": None, "OomScoreAdj": 0, "PidMode": "", "Privileged": False,
+                       "PublishAllPorts": False, "ReadonlyRootfs": False, "SecurityOpt": None, "UTSMode": "",
+                       "UsernsMode": "", "ShmSize": 0, "Isolation": "", "CpuShares": 0, "Memory": 0, "NanoCpus": 0,
+                       "CgroupParent": "", "BlkioWeight": 0, "BlkioWeightDevice": [], "BlkioDeviceReadBps": [],
+                       "BlkioDeviceWriteBps": [], "BlkioDeviceReadIOps": [], "BlkioDeviceWriteIOps": [],
+                       "CpuPeriod": 0, "CpuQuota": 0, "CpuRealtimePeriod": 0, "CpuRealtimeRuntime": 0,
+                       "CpusetCpus": "", "CpusetMems": "", "Devices": [], "DeviceCgroupRules": None,
+                       "DeviceRequests": None, "MemoryReservation": 0, "MemorySwap": 0, "MemorySwappiness": None,
+                       "OomKillDisable": None, "PidsLimit": None, "Ulimits": [{"Name": "nofile", "Soft": 1, "Hard": 2}],
+                       "CpuCount": 0, "CpuPercent": 0, "IOMaximumIOps": 0, "IOMaximumBandwidth": 0,
+                       "MaskedPaths": None, "ReadonlyPaths": None},
+        "NetworkingConfig": {"EndpointsConfig": {"none": {}}},
+    }
+    assert _create(json.dumps(body)).allowed

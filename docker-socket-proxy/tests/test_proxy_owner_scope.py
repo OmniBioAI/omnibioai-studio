@@ -28,6 +28,8 @@ from policy import OWNER_LABEL  # noqa: E402
 
 OWNED = "nxf-task-1"
 PRODUCTION = "omnibioai-studio-workbench-1"
+OWNED_ID = "a" * 64
+PRODUCTION_ID = "b" * 64
 
 
 class FakeDaemon:
@@ -35,12 +37,13 @@ class FakeDaemon:
 
     def __init__(self, chunked_inspect: bool = False):
         self.requests: list = []
+        self.after_lookup = None
         self.chunked_inspect = chunked_inspect
         self.containers = {
-            OWNED: {"Name": f"/{OWNED}", "Config": {"Env": ["TOKEN=owned-secret"],
+            OWNED: {"Id": OWNED_ID, "Name": f"/{OWNED}", "Config": {"Env": ["TOKEN=owned-secret"],
                                                     "Labels": {OWNER_LABEL: proxy.OWNER}},
                     "State": {"Running": True, "ExitCode": 0}},
-            PRODUCTION: {"Name": f"/{PRODUCTION}", "Config": {"Env": ["DJANGO_SECRET_KEY=prod-secret"],
+            PRODUCTION: {"Id": PRODUCTION_ID, "Name": f"/{PRODUCTION}", "Config": {"Env": ["DJANGO_SECRET_KEY=prod-secret"],
                                                               "Labels": {"com.docker.compose.project": "omnibioai-studio"}},
                          "State": {"Running": True, "ExitCode": 0}},
         }
@@ -53,7 +56,18 @@ class FakeDaemon:
         path = proxy._strip_version_prefix(target.split("?", 1)[0])
         status, payload = 200, b"{}"
         if path.startswith("/containers/") and path.endswith("/json") and path != "/containers/json":
-            doc = self.containers.get(path.split("/")[2])
+            ref = path.split("/")[2]
+            doc = self.containers.get(ref) or next(
+                (d for d in self.containers.values() if isinstance(d, dict) and d.get("Id") == ref), None)
+            if isinstance(doc, str):  # a deliberately unreadable answer
+                status, payload = 200, doc.encode()
+            elif doc is None:
+                status, payload = 404, b'{"message":"No such container"}'
+            else:
+                status, payload = 200, json.dumps(doc).encode()
+            if self.after_lookup:
+                self.after_lookup(self)
+                self.after_lookup = None
             status, payload = (200, json.dumps(doc).encode()) if doc else (404, b'{"message":"No such container"}')
         elif path == "/containers/json":
             payload = b"[]"
@@ -144,7 +158,8 @@ def test_owned_container_requests_are_forwarded(method, template):
     [(status, _)] = _run(daemon, [_req(method, target)])
     assert status == 200
     assert daemon.requests[0] == ("GET", f"/v1.43/containers/{OWNED}/json", b"")
-    assert daemon.requests[-1][:2] == (method, target)
+    # forwarded by the full Id that was checked, not by the name
+    assert daemon.requests[-1][:2] == (method, template.format(c=OWNED_ID))
 
 
 def test_missing_container_is_not_found():
@@ -199,3 +214,52 @@ def test_unreadable_lookup_fails_closed():
     daemon.containers[OWNED] = "not a document"
     [(status, _)] = _run(daemon, [_req("POST", f"/containers/{OWNED}/stop")])
     assert status == 404 and len(daemon.requests) == 1
+
+
+def test_a_name_reused_after_the_check_cannot_redirect_the_call():
+    """The name is re-pointed at a production container right after the ownership lookup; the
+    forwarded stop still targets the Id that was checked."""
+    daemon = FakeDaemon()
+
+    def swap(d):
+        d.containers[OWNED] = d.containers[PRODUCTION]
+    daemon.after_lookup = swap
+    [(status, _)] = _run(daemon, [_req("POST", f"/v1.43/containers/{OWNED}/stop")])
+    assert status == 200
+    assert daemon.requests[-1][:2] == ("POST", f"/v1.43/containers/{OWNED_ID}/stop")
+    assert all(PRODUCTION not in t and PRODUCTION_ID not in t for _, t, _ in daemon.requests)
+
+
+def test_an_unreadable_inspect_answer_is_a_502_not_relayed():
+    daemon = FakeDaemon()
+    real_handle = daemon.handle
+    calls = {"n": 0}
+
+    async def handle(reader, writer):
+        calls["n"] += 1
+        if calls["n"] == 2:  # the forwarded inspect (the first call is the ownership lookup)
+            await proxy._read_headers(reader)
+            body = b"TOKEN=owned-secret not json"
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+            await writer.drain()
+            writer.close()
+            return
+        await real_handle(reader, writer)
+    daemon.handle = handle
+    [(status, body)] = _run(daemon, [_req("GET", f"/v1.43/containers/{OWNED}/json")])
+    assert status == 502 and b"owned-secret" not in body
+
+
+@pytest.mark.parametrize("headers", [
+    "Transfer-Encoding: chunked\r\n",
+    "Transfer-Encoding: identity\r\nContent-Length: 2\r\n",
+    "Content-Length: 2\r\nContent-Length: 2\r\n",
+    "Content-Length: 2, 2\r\n",
+    "Content-Length: +2\r\n",
+    "Content-Length: abc\r\n",
+])
+def test_ambiguous_request_framing_is_refused(headers):
+    daemon = FakeDaemon()
+    raw = f"POST /v1.43/containers/create HTTP/1.1\r\nHost: docker\r\n{headers}\r\n{{}}".encode()
+    [(status, body)] = _run(daemon, [raw])
+    assert status == 400 and b"denied" in body and daemon.requests == []

@@ -37,6 +37,7 @@ from policy import (
     CreatePolicy,
     _strip_version_prefix,
     evaluate_request,
+    framing_error,
     is_owned,
     label_create_body,
     owned_container_id,
@@ -160,9 +161,10 @@ async def _read_body(reader: asyncio.StreamReader, headers: Dict[str, str]) -> b
     return await reader.read()
 
 
-async def _owned_by_this_proxy(version_prefix: str, container: str) -> bool:
-    """Inspects the container upstream and checks the owner label. Any
-    failure (missing container, unreadable answer) counts as not owned."""
+async def _owned_container_id(version_prefix: str, container: str) -> Optional[str]:
+    """Inspects the container upstream; its full Id if it carries the owner
+    label, else None. Any failure (missing container, unreadable answer)
+    counts as not owned."""
     writer = None
     try:
         reader, writer = await asyncio.open_unix_connection(UPSTREAM_SOCKET)
@@ -172,10 +174,14 @@ async def _owned_by_this_proxy(version_prefix: str, container: str) -> bool:
         _, status_line, headers = await _read_headers(reader)
         body = await _read_body(reader, headers)
         if _status_code(status_line) != 200:
-            return False
-        return is_owned(json.loads(body), OWNER)
+            return None
+        doc = json.loads(body)
+        cid = doc.get("Id") if isinstance(doc, dict) else None
+        if not is_owned(doc, OWNER) or not isinstance(cid, str) or not re.fullmatch(r"[0-9a-f]{64}", cid):
+            return None
+        return cid
     except (OSError, ValueError, asyncio.IncompleteReadError):
-        return False
+        return None
     finally:
         if writer is not None:
             writer.close()
@@ -186,12 +192,30 @@ async def _relay_redacted_inspect(upstream_reader: asyncio.StreamReader, client_
     raw_headers, status_line, headers = await _read_headers(upstream_reader)
     body = await _read_body(upstream_reader, headers)
     if _status_code(status_line) == 200:
-        body = redact_inspect(body)
+        try:
+            body = redact_inspect(body)
+        except ValueError:
+            # Fail closed: never relay an inspect answer that could not be redacted.
+            log.warning("container inspect response could not be redacted; answering 502")
+            client_writer.write(_error_response(502, "Bad Gateway", "container inspect response could not be read"))
+            await client_writer.drain()
+            return
     lines = [line for line in raw_headers.decode("iso-8859-1").split("\r\n")[1:]
              if line and not line.lower().startswith(("content-length:", "transfer-encoding:", "connection:"))]
     head = "\r\n".join([status_line, *lines, f"Content-Length: {len(body)}", "Connection: close", "", ""])
     client_writer.write(head.encode("iso-8859-1") + body)
     await client_writer.drain()
+
+
+def _error_response(status: int, reason_phrase: str, message: str) -> bytes:
+    body = json.dumps({"message": f"docker-socket-proxy: {message}"}).encode()
+    return (
+        f"HTTP/1.1 {status} {reason_phrase}\r\n".encode()
+        + b"Content-Type: application/json\r\n"
+        b"Connection: close\r\n"
+        b"Content-Length: " + str(len(body)).encode() + b"\r\n"
+        b"\r\n" + body
+    )
 
 
 def _deny_response(reason: str) -> bytes:
@@ -384,6 +408,13 @@ async def handle_client(client_reader: asyncio.StreamReader, client_writer: asyn
             return
         method, path = parts[0], parts[1]
 
+        problem = framing_error(raw_headers)
+        if problem:
+            log.warning("DENY %s %s -- %s", method, path, problem)
+            client_writer.write(_error_response(400, "Bad Request", f"denied -- {problem}"))
+            await client_writer.drain()
+            return
+
         content_length = _int_header(headers, "content-length") or 0
         try:
             body = await _read_exact(client_reader, content_length)
@@ -401,11 +432,17 @@ async def handle_client(client_reader: asyncio.StreamReader, client_writer: asyn
         m = _VERSION_PREFIX.match(path)
         version_prefix = m.group(0) if m else ""
         container = owned_container_id(method, path)
-        if container is not None and not await _owned_by_this_proxy(version_prefix, container):
-            log.warning("DENY %s %s -- container not created through this proxy (or missing)", method, path)
-            client_writer.write(_not_found_response(container))
-            await client_writer.drain()
-            return
+        if container is not None:
+            full_id = await _owned_container_id(version_prefix, container)
+            if full_id is None:
+                log.warning("DENY %s %s -- container not created through this proxy (or missing)", method, path)
+                client_writer.write(_not_found_response(container))
+                await client_writer.drain()
+                return
+            # Forward by the Id that was checked, so a name re-used by another
+            # container between the check and the call cannot redirect it.
+            path = path.replace(f"/containers/{container}", f"/containers/{full_id}", 1)
+            raw_headers = _with_request_target(raw_headers, path)
 
         if decision.body is not None:
             body = decision.body
