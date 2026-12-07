@@ -38,9 +38,14 @@ from policy import (
     _strip_version_prefix,
     evaluate_request,
     framing_error,
+    in_project,
     is_owned,
     label_create_body,
     owned_container_id,
+    project_inspect,
+    project_list_entry,
+    project_filters_allowed,
+    project_list_path,
     redact_inspect,
     scope_list_path,
 )
@@ -73,6 +78,11 @@ _READONLY_BIND_PREFIXES = tuple(
 # killed, waited on, attached to or removed through it, and listings show
 # only them.
 OWNER = os.environ.get("PROXY_OWNER_LABEL_VALUE", "omnibioai-studio-docker-socket-proxy")
+# Containers of this compose project (exact com.docker.compose.project match) are visible
+# read-only: listed and inspected as a fixed projection (policy.project_inspect), nothing else.
+# Empty disables the view.
+# Read-only view of this compose project's containers; set to an empty value to turn it off.
+PROJECT = os.environ.get("PROXY_READONLY_COMPOSE_PROJECT", "omnibioai-studio")
 _VERSION_PREFIX = re.compile(r"^/v[0-9]+\.[0-9]+")
 _INSPECT_PATH = re.compile(r"^/containers/[^/]+/json$")
 
@@ -161,30 +171,74 @@ async def _read_body(reader: asyncio.StreamReader, headers: Dict[str, str]) -> b
     return await reader.read()
 
 
-async def _owned_container_id(version_prefix: str, container: str) -> Optional[str]:
-    """Inspects the container upstream; its full Id if it carries the owner
-    label, else None. Any failure (missing container, unreadable answer)
-    counts as not owned."""
+async def _upstream_get_json(target: str):
+    """(status, parsed JSON or None) of a GET to the daemon; (None, None) if unreachable."""
     writer = None
     try:
         reader, writer = await asyncio.open_unix_connection(UPSTREAM_SOCKET)
-        writer.write(f"GET {version_prefix}/containers/{container}/json HTTP/1.1\r\n"
-                     f"Host: docker\r\nConnection: close\r\n\r\n".encode("iso-8859-1"))
+        writer.write(f"GET {target} HTTP/1.1\r\nHost: docker\r\nConnection: close\r\n\r\n".encode("iso-8859-1"))
         await writer.drain()
         _, status_line, headers = await _read_headers(reader)
         body = await _read_body(reader, headers)
-        if _status_code(status_line) != 200:
-            return None
-        doc = json.loads(body)
-        cid = doc.get("Id") if isinstance(doc, dict) else None
-        if not is_owned(doc, OWNER) or not isinstance(cid, str) or not re.fullmatch(r"[0-9a-f]{64}", cid):
-            return None
-        return cid
-    except (OSError, ValueError, asyncio.IncompleteReadError):
-        return None
+        try:
+            doc = json.loads(body)
+        except ValueError:
+            doc = None
+        return _status_code(status_line), doc
+    except (OSError, asyncio.IncompleteReadError):
+        return None, None
     finally:
         if writer is not None:
             writer.close()
+
+
+async def _inspect_container(version_prefix: str, container: str) -> Optional[dict]:
+    """The daemon's inspect document for the container, if it exists and carries a full Id;
+    None otherwise (missing, unreachable or unreadable)."""
+    status, doc = await _upstream_get_json(f"{version_prefix}/containers/{container}/json")
+    if status != 200 or not isinstance(doc, dict):
+        return None
+    cid = doc.get("Id")
+    return doc if isinstance(cid, str) and re.fullmatch(r"[0-9a-f]{64}", cid) else None
+
+
+def _json_response(status: int, reason_phrase: str, obj) -> bytes:
+    body = json.dumps(obj).encode()
+    return (
+        f"HTTP/1.1 {status} {reason_phrase}\r\n".encode()
+        + b"Content-Type: application/json\r\n"
+        b"Connection: close\r\n"
+        b"Content-Length: " + str(len(body)).encode() + b"\r\n"
+        b"\r\n" + body
+    )
+
+
+async def _merged_listing(path: str) -> bytes:
+    """GET /containers/json answer: containers this proxy created, plus a read-only
+    projection of the configured compose project's other containers."""
+    owned_status, owned = await _upstream_get_json(scope_list_path(path, OWNER))
+    if project_filters_allowed(path):
+        proj_status, proj = await _upstream_get_json(project_list_path(path, PROJECT))
+    else:
+        proj_status, proj = 200, []
+    for status, doc in ((owned_status, owned), (proj_status, proj)):
+        if status != 200:
+            if status is not None and isinstance(doc, dict) and isinstance(doc.get("message"), str):
+                return _json_response(status, "Error", {"message": doc["message"]})
+            return _error_response(502, "Bad Gateway", "container listing could not be read")
+        if not isinstance(doc, list):
+            return _error_response(502, "Bad Gateway", "container listing could not be read")
+    seen = {e.get("Id") for e in owned if isinstance(e, dict)}
+    merged = [e for e in owned if isinstance(e, dict)] + [
+        project_list_entry(e) for e in proj
+        if isinstance(e, dict) and e.get("Id") not in seen and not is_owned({"Config": {"Labels": e.get("Labels")}}, OWNER)
+    ]
+    merged.sort(key=lambda e: e.get("Created") or 0, reverse=True)
+    from urllib.parse import parse_qs
+    limit = parse_qs(path.partition("?")[2]).get("limit", [""])[0]
+    if limit.isdigit() and int(limit) > 0:
+        merged = merged[: int(limit)]
+    return _json_response(200, "OK", merged)
 
 
 async def _relay_redacted_inspect(upstream_reader: asyncio.StreamReader, client_writer: asyncio.StreamWriter) -> None:
@@ -433,16 +487,24 @@ async def handle_client(client_reader: asyncio.StreamReader, client_writer: asyn
         version_prefix = m.group(0) if m else ""
         container = owned_container_id(method, path)
         if container is not None:
-            full_id = await _owned_container_id(version_prefix, container)
-            if full_id is None:
-                log.warning("DENY %s %s -- container not created through this proxy (or missing)", method, path)
+            doc = await _inspect_container(version_prefix, container)
+            labels = ((doc or {}).get("Config") or {}).get("Labels")
+            if doc is not None and is_owned(doc, OWNER):
+                # Forward by the Id that was checked, so a name re-used by another
+                # container between the check and the call cannot redirect it.
+                path = path.replace(f"/containers/{container}", f"/containers/{doc['Id']}", 1)
+                raw_headers = _with_request_target(raw_headers, path)
+            elif doc is not None and in_project(labels, PROJECT) and method.upper() == "GET" and _INSPECT_PATH.match(bare):
+                # Read-only view of this deployment's own compose project, answered from the lookup.
+                log.info("ALLOW %s %s (read-only projection)", method, path)
+                client_writer.write(_json_response(200, "OK", project_inspect(doc)))
+                await client_writer.drain()
+                return
+            else:
+                log.warning("DENY %s %s -- not a container this proxy manages (or missing)", method, path)
                 client_writer.write(_not_found_response(container))
                 await client_writer.drain()
                 return
-            # Forward by the Id that was checked, so a name re-used by another
-            # container between the check and the call cannot redirect it.
-            path = path.replace(f"/containers/{container}", f"/containers/{full_id}", 1)
-            raw_headers = _with_request_target(raw_headers, path)
 
         if decision.body is not None:
             body = decision.body
@@ -451,6 +513,11 @@ async def handle_client(client_reader: asyncio.StreamReader, client_writer: asyn
         if body or decision.body is not None:
             raw_headers = _with_content_length(raw_headers, len(body))
         if method.upper() == "GET" and bare == "/containers/json":
+            if PROJECT:
+                log.info("ALLOW %s %s (owned + read-only project listing)", method, path)
+                client_writer.write(await _merged_listing(path))
+                await client_writer.drain()
+                return
             path = scope_list_path(path, OWNER)
             raw_headers = _with_request_target(raw_headers, path)
 

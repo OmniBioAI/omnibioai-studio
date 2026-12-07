@@ -51,7 +51,8 @@ jobs:
       - name: docker-socket-proxy policy and container-scoping tests
         run: |
           cd docker-socket-proxy && python3 -m pytest tests/test_policy.py tests/test_policy_create_hardening.py \
-            tests/test_policy_owner_scope.py tests/test_proxy_owner_scope.py tests/test_proxy_connection_handling.py -q
+            tests/test_policy_owner_scope.py tests/test_proxy_owner_scope.py tests/test_proxy_connection_handling.py \
+            tests/test_proxy_readonly_project.py -q
       - name: P0 admin route authorization tests
         run: python3 -m pytest tests/test_toolimages_router_security.py tests/test_neo4j_router_security.py tests/test_router_legacy_stopgap.py -q
       - name: P1 admin proxy authorization tests

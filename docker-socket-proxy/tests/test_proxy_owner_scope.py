@@ -26,6 +26,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import proxy  # noqa: E402
 from policy import OWNER_LABEL  # noqa: E402
 
+@pytest.fixture(autouse=True)
+def _project_view_off(monkeypatch):
+    """These tests cover owner scoping alone; test_proxy_readonly_project.py covers the
+    read-only compose-project view, which is on by default."""
+    monkeypatch.setattr(proxy, "PROJECT", "")
+
+
 OWNED = "nxf-task-1"
 PRODUCTION = "omnibioai-studio-workbench-1"
 OWNED_ID = "a" * 64
@@ -263,3 +270,13 @@ def test_ambiguous_request_framing_is_refused(headers):
     raw = f"POST /v1.43/containers/create HTTP/1.1\r\nHost: docker\r\n{headers}\r\n{{}}".encode()
     [(status, body)] = _run(daemon, [raw])
     assert status == 400 and b"denied" in body and daemon.requests == []
+
+
+@pytest.mark.parametrize("labels", [{"com.docker.compose.project": "omnibioai-studio"},
+                                    {"com.docker.compose.service": "workbench"},
+                                    {"com.docker.compose.anything": ""}])
+def test_create_with_compose_labels_is_refused(labels):
+    daemon = FakeDaemon()
+    body = json.dumps({"Image": "alpine", "Labels": labels, "HostConfig": {"NetworkMode": "none"}}).encode()
+    [(status, resp)] = _run(daemon, [_req("POST", "/v1.43/containers/create?name=nxf-1", body)])
+    assert status == 403 and b"com.docker.compose." in resp and daemon.requests == []
