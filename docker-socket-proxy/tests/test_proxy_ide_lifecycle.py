@@ -240,3 +240,13 @@ def test_ide_services_default_with_no_environment():
     out = subprocess.run([sys.executable, "-I", "-c", code, str(Path(proxy.__file__).parent)],
                          env=env, capture_output=True, text=True, check=True).stdout.strip()
     assert out == "['jupyter', 'rstudio', 'vscode']"
+
+
+@pytest.mark.parametrize("action", ["start", "stop", "restart"])
+@pytest.mark.parametrize("body", [b"{}", b'{"Detach":true}', b" "])
+def test_ide_lifecycle_with_a_request_body_is_refused(action, body):
+    daemon = FakeDaemon()
+    raw = (f"POST /containers/omnibioai-jupyter/{action} HTTP/1.1\r\nContent-Type: application/json\r\n"
+           f"Host: localhost\r\nContent-Length: {len(body)}\r\n\r\n").encode() + body
+    [(status, _)] = _run(daemon, [raw])
+    assert status == 403 and daemon.forwarded() == []

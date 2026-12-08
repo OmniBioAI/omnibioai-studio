@@ -500,6 +500,12 @@ async def handle_client(client_reader: asyncio.StreamReader, client_writer: asyn
             ide = doc is not None and not is_owned(doc, OWNER) and is_ide_container(labels, PROJECT, IDE_SERVICES)
             if ide and method.upper() == "POST" and container_operation(path) in IDE_OPERATIONS:
                 # Launcher: start / stop / restart a workspace IDE container, forwarded by the checked Id.
+                # These calls take only query parameters; a request body is refused.
+                if body:
+                    log.warning("DENY %s %s -- request body not allowed", method, path)
+                    client_writer.write(_deny_response("request body not allowed on this call"))
+                    await client_writer.drain()
+                    return
                 path = path.replace(f"/containers/{container}", f"/containers/{doc['Id']}", 1)
                 raw_headers = _with_request_target(raw_headers, path)
             elif ide and method.upper() == "GET" and _INSPECT_PATH.match(bare):
