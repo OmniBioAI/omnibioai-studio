@@ -228,3 +228,56 @@ def test_listing_limit_and_upstream_errors():
     assert status == 400 and json.loads(body)["message"] == "bad parameter"
     (status, _), = _run(FakeDaemon(list_error=(200, b"not json")), [_req("GET", CC_PS_JSON)])
     assert status == 502
+
+
+def test_view_is_on_by_default_with_no_environment():
+    """The live compose sets neither variable: the view must default to the Studio project."""
+    import os
+    import subprocess
+    code = "import sys; sys.path.insert(0, sys.argv[1]); import proxy; print(proxy.PROJECT, proxy.OWNER)"
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("PROXY_READONLY_COMPOSE_PROJECT", "PROXY_OWNER_LABEL_VALUE")}
+    out = subprocess.run([sys.executable, "-I", "-c", code, str(Path(proxy.__file__).parent)],
+                         env=env, capture_output=True, text=True, check=True).stdout.split()
+    assert out == ["omnibioai-studio", "omnibioai-studio-docker-socket-proxy"]
+
+
+def _filters_target(filters):
+    from urllib.parse import quote
+    return "/v1.55/containers/json?all=1&filters=" + quote(json.dumps(filters))
+
+
+@pytest.mark.parametrize("filters", [
+    {"status": ["running"]}, {"status": {"exited": True}}, {"name": ["omnibioai"]}, {"id": ["b"]},
+    {"before": ["omnibioai-studio-opa-1"]}, {"since": ["omnibioai-studio-opa-1"]},
+    {"label": ["com.docker.compose.service=opa"]}, {"label": {"com.docker.compose.service": True}},
+    {"label": ["org.opencontainers.image.revision=abc123"]},
+])
+def test_project_listing_accepts_only_answerable_filters(filters):
+    daemon = FakeDaemon()
+    [(status, _)] = _run(daemon, [_req("GET", _filters_target(filters))])
+    queried = [json.loads(parse_qs(urlsplit(t).query)["filters"][0]) for _, t in daemon.requests]
+    assert status == 200 and any(f"{COMPOSE_PROJECT_LABEL}={PROJECT}" in f["label"] for f in queried)
+
+
+@pytest.mark.parametrize("filters", [
+    {"volume": ["data"]}, {"network": ["bridge"]}, {"publish": ["8080"]}, {"expose": ["80"]},
+    {"ancestor": ["img:1"]}, {"health": ["healthy"]}, {"isolation": ["default"]}, {"is-task": ["true"]},
+    {"exited": ["0"]}, {"label!": ["com.docker.compose.service=opa"]},
+    {"label": ["maintainer"]}, {"label": ["owner-secret=x"]}, {"label": {"org.example.hidden=1": True}},
+    {"status": ["running"], "volume": ["data"]}, {"label": ["com.docker.compose.service=opa", "hidden"]},
+])
+def test_project_listing_with_any_other_filter_returns_no_project_entries(filters):
+    daemon = FakeDaemon()
+    [(status, body)] = _run(daemon, [_req("GET", _filters_target(filters))])
+    rows = json.loads(body)
+    assert status == 200 and all(r["Id"] == OWNED["Id"] for r in rows)
+    # the project listing is not even asked for; only the owned listing reaches the daemon
+    queried = [t for _, t in daemon.requests]
+    assert len(queried) == 1 and COMPOSE_PROJECT_LABEL not in queried[0]
+
+
+def test_project_listing_with_unreadable_filters_returns_no_project_entries():
+    daemon = FakeDaemon()
+    [(status, body)] = _run(daemon, [_req("GET", "/v1.55/containers/json?filters=not-json")])
+    assert status == 200 and all(r["Id"] == OWNED["Id"] for r in json.loads(body))

@@ -48,6 +48,7 @@ from policy import (
     owned_container_id,
     project_inspect,
     project_list_entry,
+    project_filters_allowed,
     project_list_path,
     redact_inspect,
     scope_list_path,
@@ -84,9 +85,12 @@ OWNER = os.environ.get("PROXY_OWNER_LABEL_VALUE", "omnibioai-studio-docker-socke
 # Containers of this compose project (exact com.docker.compose.project match) are visible
 # read-only: listed and inspected as a fixed projection (policy.project_inspect), nothing else.
 # Empty disables the view.
-PROJECT = os.environ.get("PROXY_READONLY_COMPOSE_PROJECT", "")
-# Compose services of PROJECT the launcher may start, stop and restart (exact service-label match).
-IDE_SERVICES = frozenset(s.strip() for s in os.environ.get("PROXY_IDE_SERVICES", "").split(",") if s.strip())
+# Read-only view of this compose project's containers; set to an empty value to turn it off.
+PROJECT = os.environ.get("PROXY_READONLY_COMPOSE_PROJECT", "omnibioai-studio")
+# Compose services of PROJECT the launcher may start, stop and restart (exact service-label match);
+# set to an empty value to turn it off.
+IDE_SERVICES = frozenset(
+    s.strip() for s in os.environ.get("PROXY_IDE_SERVICES", "jupyter,rstudio,vscode").split(",") if s.strip())
 _VERSION_PREFIX = re.compile(r"^/v[0-9]+\.[0-9]+")
 _INSPECT_PATH = re.compile(r"^/containers/[^/]+/json$")
 
@@ -221,7 +225,10 @@ async def _merged_listing(path: str) -> bytes:
     """GET /containers/json answer: containers this proxy created, plus a read-only
     projection of the configured compose project's other containers."""
     owned_status, owned = await _upstream_get_json(scope_list_path(path, OWNER))
-    proj_status, proj = await _upstream_get_json(project_list_path(path, PROJECT))
+    if project_filters_allowed(path):
+        proj_status, proj = await _upstream_get_json(project_list_path(path, PROJECT))
+    else:
+        proj_status, proj = 200, []
     for status, doc in ((owned_status, owned), (proj_status, proj)):
         if status != 200:
             if status is not None and isinstance(doc, dict) and isinstance(doc.get("message"), str):
@@ -500,7 +507,7 @@ async def handle_client(client_reader: asyncio.StreamReader, client_writer: asyn
                 client_writer.write(_json_response(200, "OK", {**project_inspect(doc), **ide_gpu_fields(doc)}))
                 await client_writer.drain()
                 return
-            elif doc is not None and is_owned(doc, OWNER):
+            elif doc is not None and is_owned(doc, OWNER) and container_operation(path) != "restart":
                 # Forward by the Id that was checked, so a name re-used by another
                 # container between the check and the call cannot redirect it.
                 path = path.replace(f"/containers/{container}", f"/containers/{doc['Id']}", 1)
