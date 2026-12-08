@@ -569,3 +569,60 @@ class TestDefaultProjectViewLive:
             proc.kill()
             proc.wait(timeout=5)
             self._direct("rm", "-f", name)
+
+
+class TestIdeLifecycleLive:
+    """Through the real proxy and daemon: a container of the configured project whose compose
+    service is jupyter/rstudio/vscode can be started, stopped and restarted (as the launcher
+    does); nothing else on it works, its inspect shows only the GPU request fields of
+    HostConfig, and a container with the right name but the wrong service label stays read-only."""
+
+    def _direct(self, *args):
+        return subprocess.run([DOCKER_BIN, "-H", f"unix://{REAL_SOCK}", *_labelled(args)],
+                              capture_output=True, text=True, timeout=60)
+
+    def _create(self, name, service, *extra):
+        created = self._direct("create", "--name", name, "--label", f"com.docker.compose.project={LIVE_PROJECT}",
+                               "--label", f"com.docker.compose.service={service}", "-e", "TOKEN=live-secret-value",
+                               *extra, "alpine:latest", "sleep", "120")
+        assert created.returncode == 0, created.stderr
+
+    def test_ide_start_stop_restart_only(self, proxy_env):
+        env, _ = proxy_env
+        assert self._direct("pull", "-q", "alpine:latest").returncode == 0
+        suffix = uuid.uuid4().hex[:12]
+        ide, decoy = f"proxy-live-ide-{suffix}", f"proxy-live-ide-decoy-{suffix}"
+        self._create(ide, "jupyter")
+        self._create(decoy, "opa")
+        try:
+            for args in (("start", ide), ("restart", "-t", "1", ide), ("stop", "-t", "1", ide)):
+                result = _docker(env, *args, timeout=60)
+                assert result.returncode == 0, (args, result.stderr)
+            assert self._direct("inspect", "-f", "{{.State.Status}}", ide).stdout.strip() == "exited"
+            doc = json.loads(_docker(env, "container", "inspect", ide).stdout)[0]
+            assert doc["HostConfig"] == {"DeviceRequests": []} and "live-secret-value" not in json.dumps(doc)
+            for args in (("logs", ide), ("kill", ide), ("start", decoy), ("restart", decoy)):
+                result = _docker(env, *args)
+                assert result.returncode != 0 and "no such container" in result.stderr.lower(), (args, result.stderr)
+            # `docker rm -f` exits 0 for a missing container, so check the message and that it is still there
+            removed = _docker(env, "rm", "-f", ide)
+            assert "no such container" in removed.stderr.lower() and self._direct("inspect", ide).returncode == 0
+            exec_result = _docker(env, "exec", ide, "true")
+            assert exec_result.returncode != 0
+            assert self._direct("inspect", "-f", "{{.State.Status}}", decoy).stdout.strip() == "created"
+        finally:
+            self._direct("rm", "-f", ide, decoy)
+
+    def test_ide_gpu_request_fields(self, proxy_env):
+        env, _ = proxy_env
+        assert self._direct("pull", "-q", "alpine:latest").returncode == 0
+        name = f"proxy-live-ide-gpu-{uuid.uuid4().hex[:12]}"
+        self._create(name, "vscode", "--gpus", "1")
+        try:
+            doc = json.loads(_docker(env, "container", "inspect", name).stdout)[0]
+            [req] = doc["HostConfig"]["DeviceRequests"]
+            assert req["Count"] == 1 and ["gpu"] in req["Capabilities"] and set(req) == {
+                "Driver", "Count", "Capabilities", "DeviceIDs"}
+            assert set(doc["HostConfig"]) == {"DeviceRequests"}
+        finally:
+            self._direct("rm", "-f", name)

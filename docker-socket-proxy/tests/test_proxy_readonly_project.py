@@ -176,7 +176,9 @@ def test_project_container_inspect_is_a_projection(target):
     daemon = FakeDaemon()
     [(status, body)] = _run(daemon, [_req("GET", target)])
     doc = json.loads(body)
-    assert status == 200 and set(doc) == INSPECT_KEYS
+    # an IDE container's projection also carries its GPU requests (test_proxy_ide_lifecycle.py)
+    host = doc.pop("HostConfig", {"DeviceRequests": []}) if target == LAUNCHER_STATUS else {"DeviceRequests": []}
+    assert status == 200 and set(doc) == INSPECT_KEYS and host == {"DeviceRequests": []}
     assert doc["Image"].startswith("sha256:") and doc["State"] == {
         "Status": "running", "Running": True, "StartedAt": "s", "FinishedAt": "f", "Health": {"Status": "healthy"}}
     assert set(doc["Config"]) == {"Image", "Labels"}
@@ -191,7 +193,8 @@ def test_project_container_inspect_is_a_projection(target):
     ("POST", "/v1.55/containers/{c}/attach?stream=1"), ("DELETE", "/v1.55/containers/{c}?force=1"),
     ("POST", "/v1.55/containers/{c}/exec"),
 ])
-@pytest.mark.parametrize("name", ["omnibioai-studio-opa-1", "omnibioai-jupyter", "b" * 64])
+# (the launcher IDE containers are covered in test_proxy_ide_lifecycle.py)
+@pytest.mark.parametrize("name", ["omnibioai-studio-opa-1", "b" * 64])
 def test_everything_but_inspect_on_project_containers_is_denied(method, template, name):
     daemon = FakeDaemon()
     [(status, _)] = _run(daemon, [_req(method, template.format(c=name))])
