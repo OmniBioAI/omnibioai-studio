@@ -37,8 +37,12 @@ from policy import (
     CreatePolicy,
     _strip_version_prefix,
     evaluate_request,
+    IDE_OPERATIONS,
+    container_operation,
     framing_error,
+    ide_gpu_fields,
     in_project,
+    is_ide_container,
     is_owned,
     label_create_body,
     owned_container_id,
@@ -83,6 +87,10 @@ OWNER = os.environ.get("PROXY_OWNER_LABEL_VALUE", "omnibioai-studio-docker-socke
 # Empty disables the view.
 # Read-only view of this compose project's containers; set to an empty value to turn it off.
 PROJECT = os.environ.get("PROXY_READONLY_COMPOSE_PROJECT", "omnibioai-studio")
+# Compose services of PROJECT the launcher may start, stop and restart (exact service-label match);
+# set to an empty value to turn it off.
+IDE_SERVICES = frozenset(
+    s.strip() for s in os.environ.get("PROXY_IDE_SERVICES", "jupyter,rstudio,vscode").split(",") if s.strip())
 _VERSION_PREFIX = re.compile(r"^/v[0-9]+\.[0-9]+")
 _INSPECT_PATH = re.compile(r"^/containers/[^/]+/json$")
 
@@ -489,7 +497,23 @@ async def handle_client(client_reader: asyncio.StreamReader, client_writer: asyn
         if container is not None:
             doc = await _inspect_container(version_prefix, container)
             labels = ((doc or {}).get("Config") or {}).get("Labels")
-            if doc is not None and is_owned(doc, OWNER):
+            ide = doc is not None and not is_owned(doc, OWNER) and is_ide_container(labels, PROJECT, IDE_SERVICES)
+            if ide and method.upper() == "POST" and container_operation(path) in IDE_OPERATIONS:
+                # Launcher: start / stop / restart a workspace IDE container, forwarded by the checked Id.
+                # These calls take only query parameters; a request body is refused.
+                if body:
+                    log.warning("DENY %s %s -- request body not allowed", method, path)
+                    client_writer.write(_deny_response("request body not allowed on this call"))
+                    await client_writer.drain()
+                    return
+                path = path.replace(f"/containers/{container}", f"/containers/{doc['Id']}", 1)
+                raw_headers = _with_request_target(raw_headers, path)
+            elif ide and method.upper() == "GET" and _INSPECT_PATH.match(bare):
+                log.info("ALLOW %s %s (read-only projection + GPU requests)", method, path)
+                client_writer.write(_json_response(200, "OK", {**project_inspect(doc), **ide_gpu_fields(doc)}))
+                await client_writer.drain()
+                return
+            elif doc is not None and is_owned(doc, OWNER) and container_operation(path) != "restart":
                 # Forward by the Id that was checked, so a name re-used by another
                 # container between the check and the call cannot redirect it.
                 path = path.replace(f"/containers/{container}", f"/containers/{doc['Id']}", 1)

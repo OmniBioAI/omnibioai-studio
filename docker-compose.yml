@@ -798,6 +798,8 @@ services:
       # containers are listed and inspected as a fixed projection (identity, image, state,
       # compose labels); every other call on them is refused (policy.py).
       PROXY_READONLY_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-omnibioai-studio}
+      # Launcher: start/stop/restart only these compose services of that project.
+      PROXY_IDE_SERVICES: jupyter,rstudio,vscode
       # #265: omnibioai/plugin_executor/ml_utils.py's real docker run
       # bind-mounts THREE host paths, not just WORK_DIR (confirmed by
       # reading its actual cmd construction + live env vars in the
