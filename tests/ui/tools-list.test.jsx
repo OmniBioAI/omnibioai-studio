@@ -51,6 +51,16 @@ describe("Tools list", () => {
     expect(screen.queryByText("coreutils_x86")).not.toBeInTheDocument();
     const strip = screen.getByRole("list", { name: "Tools per backend" });
     expect(within(strip).getAllByRole("listitem")[1].textContent.replace(/\s+/g, " ").trim()).toBe("Slurm 2 unavailable");
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show catalogue entries" }));
+    expect(screen.getByText("coreutils_x86")).toBeInTheDocument();
+    expect(screen.getAllByText("Catalogue entry")).toHaveLength(2);
+    expect(screen.getByText("5 tools · 2 runnable (40%)")).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Tools shown" })).toHaveTextContent("5 / 5");
+    expect(within(strip).getAllByRole("listitem")[1].textContent.replace(/\s+/g, " ").trim()).toBe("Slurm 2 unavailable");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search tools" }), { target: { value: "zlib" } });
+    expect(screen.getByText("zlib_x86")).toBeInTheDocument();
+    expect(screen.queryByText("coreutils_x86")).not.toBeInTheDocument();
   });
 
 
