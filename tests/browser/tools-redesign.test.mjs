@@ -148,8 +148,8 @@ for (const width of [1440, 390]) {
   test(`tools list at ${width}px: backend strip, single filter row, dense cards, side panel`, async () => {
     const { context, page, errors } = await open("/studio/tools", width);
     try {
-      await page.getByText("Showing 3 of 3 tools (3 runnable HTTP tools; 4 not working, not yet tested or unavailable hidden)").waitFor();
-      assert.equal(await page.getByText("7 tools · 3 runnable HTTP tools").count(), 1);
+      await page.getByText("Showing 3 of 3 tools (3 runnable; 4 not working, not yet tested or unavailable hidden)").waitFor();
+      assert.equal(await page.getByText("7 tools · 3 runnable (43%)").count(), 1);
       const strip = page.getByRole("list", { name: "Tools per backend" });
       const stats = (await strip.getByRole("listitem").allTextContents()).map(t => t.replace(/\s+/g, " ").trim());
       assert.deepEqual(stats, ["HTTP 5", "Slurm 2 unavailable", "AWS Batch 0", "Azure Batch 0", "GCP Batch 0", "Kubernetes 0", "Local 0"]);
@@ -176,7 +176,7 @@ for (const width of [1440, 390]) {
       await capture(page, ".tools-page", "tools-list", width);
 
       await page.getByRole("checkbox", { name: "Runnable only" }).uncheck();
-      await page.getByText("Showing 7 of 7 tools (3 runnable HTTP tools)").waitFor();
+      await page.getByText("Showing 7 of 7 tools (3 runnable)").waitFor();
       assert.equal(await page.getByRole("status", { name: "Tools shown" }).textContent(), "7 / 7");
       const unavailable = page.locator(".tool-card__badge--unavailable");
       assert.equal(await unavailable.count(), 2);

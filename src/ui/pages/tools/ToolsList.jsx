@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { BACKENDS, TOOL_CATEGORIES, backendCounts, backendKeyForServer, emptyState } from "./toolModel";
+import { BACKENDS, TOOL_CATEGORIES, backendCounts, backendKeyForServer, conversionRate, emptyState } from "./toolModel";
 
 // Catalog view modelled on the v0.8.1 TES "Tool Documentation" page: header with
 // the tool count and a strip of backend count chips, one compact row (search,
@@ -26,7 +26,11 @@ function backendAvailability(servers) {
   return state;
 }
 
-export default function ToolsList({ cards, verified, servers = [], runs = [], initialQuery = "", onOpen, onOpenJobs }) {
+export default function ToolsList({ cards: allCards, verified, servers = [], runs = [], initialQuery = "", onOpen, onOpenJobs }) {
+  // Catalogue-only package entries are neither listed nor counted (see isCatalogOnly).
+  const cards = useMemo(() => allCards.filter(tool => !tool.catalogOnly), [allCards]);
+  const catalogOnlyCount = allCards.length - cards.length;
+  const [showCatalog, setShowCatalog] = useState(false);
   const [query, setQuery] = useState(initialQuery);
   const [category, setCategory] = useState("All");
   const [backend, setBackend] = useState("Any");
@@ -42,11 +46,16 @@ export default function ToolsList({ cards, verified, servers = [], runs = [], in
   const afterBackend = useMemo(() => afterStatus.filter(matchesBackend), [afterStatus, backend]);
   const afterCategory = useMemo(() => afterBackend.filter(matchesCategory), [afterBackend, category]);
   const visible = useMemo(() => afterCategory.filter(matchesQuery), [afterCategory, q]);
+  // Shown on request below the tools, through the same backend/category/search filters; never counted.
+  const visibleCatalog = useMemo(() => showCatalog
+    ? allCards.filter(tool => tool.catalogOnly && matchesBackend(tool) && matchesCategory(tool) && matchesQuery(tool)) : [],
+  [allCards, showCatalog, backend, category, q]);
+  const listed = visible.length ? [...visible, ...visibleCatalog] : visibleCatalog;
   const totalCounts = useMemo(() => backendCounts(cards), [cards]);
   const availability = useMemo(() => backendAvailability(servers), [servers]);
   const runnableCount = cards.filter(tool => tool.verification.status === "runnable").length;
   const hiddenCount = cards.filter(tool => !tool.verification.listedByDefault).length;
-  const empty = visible.length ? null : emptyState({
+  const empty = listed.length ? null : emptyState({
     total: cards.length, afterStatus: afterStatus.length, afterBackend: afterBackend.length, afterCategory: afterCategory.length,
     afterQuery: visible.length, showAll: showAll || !verified, backend, category, query, servers,
   });
@@ -57,7 +66,8 @@ export default function ToolsList({ cards, verified, servers = [], runs = [], in
       <header className="tools-docs__header">
         <div>
           <h2>Tools</h2>
-          <p>{cards.length.toLocaleString("en-US")} tools{verified ? ` · ${runnableCount.toLocaleString("en-US")} runnable HTTP tools` : ""}</p>
+          <p>{cards.length.toLocaleString("en-US")} tools{verified ? ` · ${runnableCount.toLocaleString("en-US")} runnable (${conversionRate(runnableCount, cards.length)})` : ""}</p>
+          {catalogOnlyCount > 0 && <p className="tools-docs__muted">{catalogOnlyCount.toLocaleString("en-US")} generated package entries are not counted: they become tools once a defined command is verified.</p>}
         </div>
       </header>
 
@@ -89,20 +99,24 @@ export default function ToolsList({ cards, verified, servers = [], runs = [], in
           <input type="checkbox" checked={!showAll} onChange={event => setShowAll(!event.target.checked)} />
           <span>Runnable only</span>
         </label>}
+        {catalogOnlyCount > 0 && <label className="tools-docs__toggle">
+          <input type="checkbox" checked={showCatalog} onChange={event => setShowCatalog(event.target.checked)} />
+          <span>Show catalogue entries</span>
+        </label>}
         <span className="tools-docs__count" role="status" aria-label="Tools shown">{visible.length.toLocaleString("en-US")} / {cards.length.toLocaleString("en-US")}</span>
       </div>
       <p className="tools-docs__sr-only" role="status">{!verified
         ? `Showing ${visible.length} of ${cards.length} tools (verification status unavailable)`
         : showAll
-          ? `Showing ${visible.length} of ${cards.length} tools (${runnableCount} runnable HTTP tools)`
-          : `Showing ${visible.length} of ${cards.length - hiddenCount} tools (${runnableCount} runnable HTTP tools; ${hiddenCount} not working, not yet tested or unavailable hidden)`}</p>
+          ? `Showing ${visible.length} of ${cards.length} tools (${runnableCount} runnable)`
+          : `Showing ${visible.length} of ${cards.length - hiddenCount} tools (${runnableCount} runnable; ${hiddenCount} not working, not yet tested or unavailable hidden)`}</p>
 
       {empty ? <div className="tools-empty" role="status">
         <strong>{empty.title}</strong>
         <span>{empty.hint}</span>
         {empty.action === "show-all" && <button type="button" onClick={() => setShowAll(true)}>Show all</button>}
         {empty.action === "clear-search" && <button type="button" onClick={() => setQuery("")}>Clear search</button>}
-      </div> : <ul className="tools-docs__grid">{visible.map(tool => <li key={tool.id}>
+      </div> : <ul className="tools-docs__grid">{listed.map(tool => <li key={tool.id}>
         <a className="tool-card" href={`/studio/tools/${tool.id}`} onClick={event => { if (event.metaKey || event.ctrlKey || event.button !== 0) return; event.preventDefault(); onOpen?.(tool.id); }}
           aria-label={`${tool.name}${verified && tool.verification.label ? `, ${tool.verification.label.toLowerCase()}` : ""}`}>
           <div className="tool-card__top">
@@ -115,7 +129,9 @@ export default function ToolsList({ cards, verified, servers = [], runs = [], in
           <div className="tool-card__tags">
             <span className="tool-card__category">{tool.category}</span>
             {tool.backendKeys.map(key => <span key={key} className={`backend-badge backend-badge--${key}`}>{BACKENDS.find(b => b.key === key)?.label}</span>)}
-            {verified && tool.verification.label && <span className={`tool-card__badge ${tool.verification.className}`} title={tool.verification.title}>{tool.verification.label}</span>}
+            {tool.catalogOnly
+              ? <span className="tool-card__badge tool-card__badge--not-yet-tested" title="Generated package entry: no defined command yet, not counted as a tool">Catalogue entry</span>
+              : verified && tool.verification.label && <span className={`tool-card__badge ${tool.verification.className}`} title={tool.verification.title}>{tool.verification.label}</span>}
           </div>
         </a>
       </li>)}</ul>}

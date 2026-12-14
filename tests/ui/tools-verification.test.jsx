@@ -57,7 +57,7 @@ describe("Tools page verification badges", () => {
   it("lists runnable HTTP tools and out-of-scope tools by default; badge only for HTTP tools", async () => {
     render(<Tools />);
     await screen.findByText("ensembl_lookup");
-    expect(screen.getByText("Showing 2 of 2 tools (1 runnable HTTP tools; 3 not working, not yet tested or unavailable hidden)")).toBeInTheDocument();
+    expect(screen.getByText("Showing 2 of 2 tools (1 runnable; 3 not working, not yet tested or unavailable hidden)")).toBeInTheDocument();
     expect(screen.getByText("Runnable")).toHaveAttribute("title", "Tested end to end on 2026-11-09");
     expect(screen.getByText("fastqc")).toBeInTheDocument();          // Slurm tool: listed, no badge
     expect(screen.queryByText("Not yet tested")).not.toBeInTheDocument();
@@ -72,7 +72,7 @@ describe("Tools page verification badges", () => {
     render(<Tools />);
     await screen.findByText("ensembl_lookup");
     fireEvent.click(screen.getByRole("checkbox", { name: "Runnable only" }));
-    expect(screen.getByText("Showing 5 of 5 tools (1 runnable HTTP tools)")).toBeInTheDocument();
+    expect(screen.getByText("Showing 5 of 5 tools (1 runnable)")).toBeInTheDocument();
     expect(screen.getByText("broken_api")).toBeInTheDocument();
     expect(screen.getByText("Not working")).toHaveAttribute("title", "Failed end to end on 2026-11-09: upstream HTTP 404 not found");
     expect(screen.getAllByText("Not yet tested")).toHaveLength(1);   // legacy_tool only; fastqc is out of scope
@@ -86,7 +86,7 @@ describe("Tools page verification badges", () => {
   it("explains an empty default view when no HTTP tool is verified yet", async () => {
     tesApiFetch.mockImplementation(() => Promise.resolve([TOOLS[2], TOOLS[3]]));
     render(<Tools />);
-    await screen.findByText("Showing 0 of 0 tools (0 runnable HTTP tools; 2 not working, not yet tested or unavailable hidden)");
+    await screen.findByText("Showing 0 of 0 tools (0 runnable; 2 not working, not yet tested or unavailable hidden)");
     expect(screen.getByText("No runnable tools yet.")).toBeInTheDocument();
     expect(screen.getByText("Show all to browse the 2 tools that are not working, not yet tested or unavailable.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Show all" }));   // the empty-state action
