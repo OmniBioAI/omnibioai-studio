@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { BACKENDS, TOOL_CATEGORIES, backendCounts, backendKeyForServer, emptyState } from "./toolModel";
+import { BACKENDS, TOOL_CATEGORIES, backendCounts, backendKeyForServer, conversionRate, emptyState } from "./toolModel";
 
 // Catalog view modelled on the v0.8.1 TES "Tool Documentation" page: header with
 // the tool count and a strip of backend count chips, one compact row (search,
@@ -26,7 +26,10 @@ function backendAvailability(servers) {
   return state;
 }
 
-export default function ToolsList({ cards, verified, servers = [], runs = [], initialQuery = "", onOpen, onOpenJobs }) {
+export default function ToolsList({ cards: allCards, verified, servers = [], runs = [], initialQuery = "", onOpen, onOpenJobs }) {
+  // Catalogue-only package entries are neither listed nor counted (see isCatalogOnly).
+  const cards = useMemo(() => allCards.filter(tool => !tool.catalogOnly), [allCards]);
+  const catalogOnlyCount = allCards.length - cards.length;
   const [query, setQuery] = useState(initialQuery);
   const [category, setCategory] = useState("All");
   const [backend, setBackend] = useState("Any");
@@ -57,7 +60,8 @@ export default function ToolsList({ cards, verified, servers = [], runs = [], in
       <header className="tools-docs__header">
         <div>
           <h2>Tools</h2>
-          <p>{cards.length.toLocaleString("en-US")} tools{verified ? ` · ${runnableCount.toLocaleString("en-US")} runnable HTTP tools` : ""}</p>
+          <p>{cards.length.toLocaleString("en-US")} tools{verified ? ` · ${runnableCount.toLocaleString("en-US")} runnable (${conversionRate(runnableCount, cards.length)})` : ""}</p>
+          {catalogOnlyCount > 0 && <p className="tools-docs__muted">{catalogOnlyCount.toLocaleString("en-US")} generated package entries are not counted: they become tools once a defined command is verified.</p>}
         </div>
       </header>
 
@@ -94,8 +98,8 @@ export default function ToolsList({ cards, verified, servers = [], runs = [], in
       <p className="tools-docs__sr-only" role="status">{!verified
         ? `Showing ${visible.length} of ${cards.length} tools (verification status unavailable)`
         : showAll
-          ? `Showing ${visible.length} of ${cards.length} tools (${runnableCount} runnable HTTP tools)`
-          : `Showing ${visible.length} of ${cards.length - hiddenCount} tools (${runnableCount} runnable HTTP tools; ${hiddenCount} not working, not yet tested or unavailable hidden)`}</p>
+          ? `Showing ${visible.length} of ${cards.length} tools (${runnableCount} runnable)`
+          : `Showing ${visible.length} of ${cards.length - hiddenCount} tools (${runnableCount} runnable; ${hiddenCount} not working, not yet tested or unavailable hidden)`}</p>
 
       {empty ? <div className="tools-empty" role="status">
         <strong>{empty.title}</strong>

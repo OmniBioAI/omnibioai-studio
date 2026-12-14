@@ -37,11 +37,28 @@ beforeEach(() => {
 afterEach(() => { cleanup(); window.history.replaceState({}, "", "/studio"); });
 
 describe("Tools list", () => {
+  it("leaves generated package entries (unverified_command) out of the list, the counts and the runnable rate", async () => {
+    const generated = { tool_id: "coreutils_x86", display_name: "coreutils (x86_64)", description: "Coreutils", tags: ["x86_64", "auto_generated", "unverified_command"],
+      slurm: { image: "/sif/coreutils_x86_64.sif" }, verification: { status: "out_of_scope", tested_at: null, reason: null, run_id: null } };
+    tesApiFetch.mockImplementation(path => path === "/api/tools" ? Promise.resolve([...TOOLS, generated, { ...generated, tool_id: "zlib_x86" }])
+      : path === "/api/servers" ? Promise.resolve(SERVERS) : path === "/api/runs" ? Promise.resolve(RUNS) : Promise.reject(new Error("404")));
+    render(<Tools />);
+    await screen.findByText("ensembl_lookup");
+    expect(screen.getByText("5 tools · 2 runnable (40%)")).toBeInTheDocument();
+    expect(screen.getByText("2 generated package entries are not counted: they become tools once a defined command is verified.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Runnable only" }));
+    expect(screen.getByRole("status", { name: "Tools shown" })).toHaveTextContent("5 / 5");
+    expect(screen.queryByText("coreutils_x86")).not.toBeInTheDocument();
+    const strip = screen.getByRole("list", { name: "Tools per backend" });
+    expect(within(strip).getAllByRole("listitem")[1].textContent.replace(/\s+/g, " ").trim()).toBe("Slurm 2 unavailable");
+  });
+
+
   it("renders the header count, backend strip with counts and unavailable state, and one filter row", async () => {
     render(<Tools />);
     await screen.findByText("ensembl_lookup");
     expect(screen.getByRole("heading", { level: 2, name: "Tools" })).toBeInTheDocument();
-    expect(screen.getByText("5 tools · 2 runnable HTTP tools")).toBeInTheDocument();
+    expect(screen.getByText("5 tools · 2 runnable (40%)")).toBeInTheDocument();
     const strip = screen.getByRole("list", { name: "Tools per backend" });
     const items = within(strip).getAllByRole("listitem");
     expect(items.map(item => item.textContent.replace(/\s+/g, " ").trim())).toEqual(["HTTP 3", "Slurm 2 unavailable", "AWS Batch 0", "Azure Batch 0", "GCP Batch 0", "Kubernetes 0", "Local 0"]);
@@ -52,7 +69,7 @@ describe("Tools list", () => {
     expect(screen.getByRole("combobox", { name: "Category" })).toHaveValue("All");
     expect(screen.getByRole("checkbox", { name: "Runnable only" })).toBeChecked();
     expect(screen.getByRole("status", { name: "Tools shown" })).toHaveTextContent("2 / 5");
-    expect(screen.getByText("Showing 2 of 2 tools (2 runnable HTTP tools; 3 not working, not yet tested or unavailable hidden)")).toBeInTheDocument();
+    expect(screen.getByText("Showing 2 of 2 tools (2 runnable; 3 not working, not yet tested or unavailable hidden)")).toBeInTheDocument();
     expect(screen.queryByText(/registered with TES|live from/)).not.toBeInTheDocument();
   });
 
@@ -95,7 +112,7 @@ describe("Tools list", () => {
     render(<Tools />);
     await screen.findByText("ensembl_lookup");
     fireEvent.click(screen.getByRole("checkbox", { name: "Runnable only" }));
-    expect(screen.getByText("Showing 5 of 5 tools (2 runnable HTTP tools)")).toBeInTheDocument();
+    expect(screen.getByText("Showing 5 of 5 tools (2 runnable)")).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Tools shown" })).toHaveTextContent("5 / 5");
     expect(screen.getAllByText("Unavailable")).toHaveLength(2);
     expect(screen.getAllByText("Unavailable")[0]).toHaveAttribute("title", "No backend can run this tool right now: slurm_local: sinfo failed: DNS SRV lookup failed");
@@ -117,7 +134,7 @@ describe("Tools list", () => {
     render(<Tools />);
     await screen.findByText("ensembl_lookup");
     fireEvent.change(screen.getByRole("searchbox", { name: "Search tools" }), { target: { value: "uniprot" } });
-    expect(screen.getByText("Showing 1 of 2 tools (2 runnable HTTP tools; 3 not working, not yet tested or unavailable hidden)")).toBeInTheDocument();
+    expect(screen.getByText("Showing 1 of 2 tools (2 runnable; 3 not working, not yet tested or unavailable hidden)")).toBeInTheDocument();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search tools" }), { target: { value: "zzz" } });
     expect(screen.getByText("No tools match “zzz”.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));

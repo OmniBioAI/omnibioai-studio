@@ -119,7 +119,7 @@ for (const width of [1440, 390]) {
   test(`tools page at ${width}px: runnable by default, badges, show all`, async () => {
     const { context, page, errors } = await open("/studio/tools", width);
     try {
-      await page.getByText("Showing 4 of 4 tools (3 runnable HTTP tools; 2 not working, not yet tested or unavailable hidden)").waitFor();
+      await page.getByText("Showing 4 of 4 tools (3 runnable; 2 not working, not yet tested or unavailable hidden)").waitFor();
       const badges = page.locator(".tool-card__badge");
       assert.equal(await badges.count(), 3);
       assert.deepEqual(await badges.allTextContents(), ["Runnable", "Runnable", "Runnable"]);
@@ -132,7 +132,7 @@ for (const width of [1440, 390]) {
       await capture(page, ".tools-page", "tools-runnable", width);
 
       await page.getByRole("checkbox", { name: "Runnable only" }).uncheck();
-      await page.getByText("Showing 6 of 6 tools (3 runnable HTTP tools)").waitFor();
+      await page.getByText("Showing 6 of 6 tools (3 runnable)").waitFor();
       const labels = await page.locator(".tool-card__badge").allTextContents();
       assert.deepEqual([...labels].sort(), ["Not working", "Not yet tested", "Runnable", "Runnable", "Runnable"]);
       const broken = page.locator(".tool-card", { hasText: "retired_gene_api" }).locator(".tool-card__badge");

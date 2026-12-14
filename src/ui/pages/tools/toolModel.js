@@ -81,6 +81,17 @@ export function toolCategory(tool) {
   return CATEGORY_RULES.find(([, rule]) => rule.test(searchable))?.[0] || "More";
 }
 
+// Generated package entries (`<pkg> {args}`, tagged unverified_command by TES) are catalogue
+// placeholders, not tools: they are left out of the tool count and the runnable rate.
+export function isCatalogOnly(tool) {
+  return words(tool?.tags).includes("unverified_command");
+}
+
+// Runnable share of the counted tools, as a whole percentage ("55%"); "" when nothing is counted.
+export function conversionRate(runnable, tools) {
+  return tools > 0 ? `${Math.round((runnable / tools) * 100)}%` : "";
+}
+
 // Which backends can run a tool: its own http/slurm blocks plus every server whose
 // config names it (the same derivation the TES Tool Docs page used), never a guess
 // from the URL. `servers` is the /api/servers list (optional).
@@ -115,6 +126,7 @@ export function toolPresentation(tool, servers = []) {
     description: String(tool.description || tool.summary || "No description yet."),
     category: toolCategory(tool),
     tags: Array.isArray(tool.tags) ? tool.tags.map(String) : [],
+    catalogOnly: isCatalogOnly(tool),
     backends,
     backendKeys: backendKeys(backends),
     verification: toolVerification(tool),

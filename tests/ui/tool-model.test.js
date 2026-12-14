@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  backendCounts, curlCommand, defaultValues, deriveBackends, emptyState, outputRows, runBlocker, schemaFields,
+  backendCounts, conversionRate, curlCommand, defaultValues, deriveBackends, emptyState, isCatalogOnly, outputRows, runBlocker, schemaFields,
   toolPresentation, toolServers, toolVerification, validateInputs, valuesFromInputs,
 } from "../../src/ui/pages/tools/toolModel";
 
@@ -96,5 +96,19 @@ describe("emptyState", () => {
     expect(emptyState({ ...base, showAll: true, afterCategory: 0, category: "QC", backend: "HTTP" }).title).toBe("No QC tools run on HTTP.");
     expect(emptyState({ ...base, showAll: true, afterBackend: 0, backend: "GCP Batch" }).title).toBe("No tools run on GCP Batch.");
     expect(emptyState({ ...base, showAll: true }).title).toBe("No tools match these filters.");
+  });
+});
+
+describe("catalogue-only entries / runnable rate", () => {
+  it("marks generated <pkg> {args} entries by their unverified_command tag", () => {
+    expect(isCatalogOnly({ tool_id: "coreutils_x86", tags: ["x86_64", "auto_generated", "unverified_command"] })).toBe(true);
+    expect(isCatalogOnly({ tool_id: "samtools_flagstat_x86", tags: ["x86_64", "samtools"] })).toBe(false);
+    expect(isCatalogOnly({ tool_id: "x" })).toBe(false);
+    expect(toolPresentation({ tool_id: "a", tags: ["unverified_command"] }).catalogOnly).toBe(true);
+  });
+  it("rounds the runnable share to a whole percentage", () => {
+    expect(conversionRate(2410, 4354)).toBe("55%");
+    expect(conversionRate(2, 5)).toBe("40%");
+    expect(conversionRate(0, 0)).toBe("");
   });
 });
