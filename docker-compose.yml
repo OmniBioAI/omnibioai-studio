@@ -623,7 +623,9 @@ services:
       - NVIDIA_DRIVER_CAPABILITIES=compute,utility
     restart: unless-stopped
     ports:
-      - "11434:11434"
+      # Loopback only (IPv4; no [::] wildcard). Services use http://ollama:11434 on the Docker
+      # network; host tools use localhost:11434. Anything else reached it from the LAN/VPN.
+      - "127.0.0.1:11434:11434"
     volumes:
       - ollama_data:/root/.ollama
     healthcheck:
