@@ -7,6 +7,25 @@ Format: [Keep a Changelog](https://keepachangelog.com)
 ## [Unreleased]
 
 ---
+## [0.9.6-beta] — Plugins that run
+
+### Added
+- "Load sample" fills a plugin's run form with a small synthetic sample; 129 of 249 plugins have a runnable sample, and the rest show the button disabled with the reason.
+- Plugin images for linux/amd64 and linux/arm64: four shared plugin images and 17 classifier plugins on new CPU images, all running as non-root.
+- The Scientific Lakehouse is listed as a preview (not yet configured); the service itself is planned for a later release.
+
+### Fixed
+- Plugins that reported success without doing the work, or returned missing or placeholder output, now produce checked results or fail visibly.
+
+### Security
+- Security hardening of run-file access and file serving.
+- Container launcher hardening: each service sees and manages only the containers it started, and workspace IDE start, stop and restart use dedicated operations (#323, #324, #325, #328).
+- Ollama is bound to localhost in the default compose files; reach it from the Docker network or from the host itself (#330).
+
+### Known issues
+- Some plugins can't run their sample yet or have open result-quality issues; see "Known issues" in the v0.9.6-beta release notes.
+
+---
 ## [0.9.5-beta] — 2026-12-06 — Sample data, shared uploads
 
 ### Added
