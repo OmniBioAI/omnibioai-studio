@@ -7,7 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com)
 ## [Unreleased]
 
 ---
-## [0.9.6-beta] — Plugins that run
+## [0.9.6-beta] — 2026-12-19 — Plugins that run
 
 ### Added
 - "Load sample" fills a plugin's run form with a small synthetic sample; 129 of 249 plugins have a runnable sample, and the rest show the button disabled with the reason.
@@ -19,7 +19,7 @@ Format: [Keep a Changelog](https://keepachangelog.com)
 
 ### Security
 - Security hardening of run-file access and file serving.
-- Container launcher hardening: each service sees and manages only the containers it started, and workspace IDE start, stop and restart use dedicated operations (#323, #324, #325, #328).
+- Container launcher hardening: services using the container-control proxy can see and manage only containers created through it, and workspace IDE start, stop and restart use dedicated operations (#323, #324, #325, #328).
 - Ollama is bound to localhost in the default compose files; reach it from the Docker network or from the host itself (#330).
 
 ### Known issues
