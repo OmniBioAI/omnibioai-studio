@@ -669,6 +669,11 @@ a:focus:not(:focus-visible) {
 .native-workbench-subtitle, .native-workbench-summary { color: var(--color-text-secondary); font-size: var(--font-size-sm); margin-top: 8px; }
 .native-workbench-search { display: block; max-width: 520px; font-size: var(--font-size-sm); }
 .native-workbench-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.native-workbench-runnable-filter { display: inline-flex; align-items: center; gap: 8px; margin-top: 16px; min-height: 44px; color: var(--text); font-size: var(--font-size-sm); cursor: pointer; }
+.native-workbench-runnable-filter input { width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; }
+/* Text with an icon, never colour on its own: the label reads the same to a screen reader. */
+.native-runnable-badge { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border: 1px solid color-mix(in srgb, var(--accent) 34%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font-size: var(--font-size-xs); white-space: nowrap; }
+.native-visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .native-workbench-filters button { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; min-height: 44px; background: var(--bg2); color: var(--text); border: 1px solid var(--border2); border-radius: var(--radius-sm); font: inherit; cursor: pointer; }
 .native-workbench-filters button[aria-pressed="true"] { border-color: var(--accent); background: var(--color-accent-dim); }
 .native-workbench-category { display: flex; align-items: center; gap: 8px; font-size: var(--font-size-lg); margin-bottom: 12px; }

@@ -10,7 +10,15 @@ afterEach(() => vi.unstubAllGlobals());
 describe("Workbench API boundary", () => {
   it("uses the existing same-origin proxy without forwarding credentials as bearer tokens", async () => {
     const signal = new AbortController().signal;
-    expect(await loadWorkbenchCatalog({ signal })).toEqual(catalog);
+    // The fixture carries no "runnable" key, as an older Workbench would not. The loader fills in
+    // the defaults, so the comparison is against the fixture plus those: nothing else changes.
+    expect(await loadWorkbenchCatalog({ signal })).toEqual({
+      ...catalog, runnable_total: 0,
+      categories: catalog.categories.map(category => ({
+        ...category, runnable_count: 0,
+        plugins: category.plugins.map(plugin => ({ ...plugin, runnable: false })),
+      })),
+    });
     expect(fetch).toHaveBeenCalledWith("/_svc/workbench/home/catalog/", {
       headers: { Accept: "application/json" }, credentials: "same-origin", cache: "no-store", signal,
     });
