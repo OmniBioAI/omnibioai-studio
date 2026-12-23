@@ -34,11 +34,28 @@ export function validateCatalog(data) {
       if (!["slug", "title", "description", "version", "category", "launch_path"]
         .every(key => typeof plugin?.[key] === "string")) invalid();
       applicationUrl(plugin.launch_path, { electron: false });
+      // "Runnable" is optional: a Workbench that predates it sends no such key, and the catalog
+      // then renders exactly as before, with no badge and no error. Anything other than true --
+      // missing, null, a string, a number -- reads as not runnable rather than as invalid, so an
+      // unexpected value can never break the page.
+      plugin.runnable = plugin.runnable === true;
     }
+    // Counts are derived from the cards when absent, so the filter and the summary have a number
+    // to show whichever Workbench is answering.
+    category.runnable_count = countRunnable(category.plugins, category.runnable_count);
     total += category.count;
   }
   if (data.total_count !== total) invalid();
+  data.runnable_total = countRunnable(
+    data.categories.flatMap(category => category.plugins), data.runnable_total);
   return data;
+}
+
+function countRunnable(plugins, provided) {
+  const counted = plugins.filter(plugin => plugin.runnable).length;
+  // Trust the service's own figure only when it is a plausible count and agrees with the cards;
+  // otherwise count what is actually on the page, which is what the UI goes on to render.
+  return Number.isInteger(provided) && provided === counted ? provided : counted;
 }
 
 export async function loadWorkbenchCatalog({ signal } = {}) {

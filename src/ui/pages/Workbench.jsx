@@ -46,6 +46,20 @@ const PLUGIN_CATEGORY_EMOJI = {
   utility: "🛠️",
 };
 
+export const RUNNABLE_TOOLTIP = "Verified with a sample run in this release";
+
+export function RunnableBadge({ plugin, className = "" }) {
+  if (!plugin?.runnable) return null;
+  // Text with an icon rather than colour alone, and the same wording in the tooltip and the
+  // accessible name, so the meaning is available to a screen reader and on hover alike.
+  return (
+    <span className={`native-runnable-badge ${className}`.trim()} title={RUNNABLE_TOOLTIP}>
+      <span aria-hidden="true">✓</span> Runnable
+      <span className="native-visually-hidden">: {RUNNABLE_TOOLTIP}</span>
+    </span>
+  );
+}
+
 export function appVisual(category) {
   const [accent, icon] = APP_CATEGORY_VISUALS[category] || ["#7d9cff", "✦"];
   return { accent, icon: OMICS_CATEGORY_EMOJI[category] || PLUGIN_CATEGORY_EMOJI[category] || icon };
@@ -127,7 +141,13 @@ export default function Workbench({ state, onStateChange, onOpen, view = "all" }
   const panelTitle = view === "all" ? "Plugins" : title;
   // Preserve legacy search fields and its temporary all-category search mode.
   // Filtering never grants permission; launch destinations come from Django.
-  const searched = categories.map(category => ({ ...category, plugins: category.plugins.filter(plugin =>
+  const runnableOnly = state.runnableOnly === true;
+  const offered = runnableOnly
+    ? categories.map(category => ({ ...category, plugins: category.plugins.filter(plugin => plugin.runnable) }))
+    : categories;
+  const runnableAvailable = categories.reduce(
+    (sum, category) => sum + category.plugins.filter(plugin => plugin.runnable).length, 0);
+  const searched = offered.map(category => ({ ...category, plugins: category.plugins.filter(plugin =>
     !query || `${plugin.title} ${plugin.slug} ${plugin.category}`.toLowerCase().includes(query)
   ) }));
   const active = query ? "__all__" : state.category;
@@ -175,6 +195,12 @@ export default function Workbench({ state, onStateChange, onOpen, view = "all" }
                 <Input id="workbench-search" value={state.query} placeholder={view === "all" ? "Search applications…" : `Search ${view === "agentic" ? "agentic plugins" : view === "omics" ? "omics & analysis plugins" : "plugins"}…`}
                   onChange={event => onStateChange({ ...state, query: event.target.value, focusSlug: null })} />
               </label>
+              <label className="native-workbench-runnable-filter">
+                <input type="checkbox" checked={runnableOnly}
+                  onChange={event => onStateChange({ ...state, runnableOnly: event.target.checked, focusSlug: null })} />
+                Runnable only
+                <Badge>{runnableAvailable}</Badge>
+              </label>
               <div role="group" aria-label="Plugin categories" className="native-workbench-filters">
                 <button type="button" aria-pressed={active === "__all__"} onClick={() => selectCategory("__all__")}>
                   All <Badge>{matched}</Badge>
@@ -192,7 +218,9 @@ export default function Workbench({ state, onStateChange, onOpen, view = "all" }
           {shown === 0 ? <p className="native-workbench-message">
             {available === 0
               ? (view === "all" ? "No applications are available." : "No plugins are available in this category.")
-              : (view === "all" ? "No applications match your search or category." : "No plugins match your search or category.")}
+              : runnableOnly && runnableAvailable === 0
+                ? "No applications have a verified sample run in this release."
+                : (view === "all" ? "No applications match your search or category." : "No plugins match your search or category.")}
           </p> : visible.filter(category => category.plugins.length).map(category => (
             <section key={category.key} aria-label={category.title}>
               <h2 className="native-workbench-category">{category.title} <Badge>{category.plugins.length}</Badge></h2>
@@ -208,7 +236,7 @@ export default function Workbench({ state, onStateChange, onOpen, view = "all" }
                           <span className="native-agentic-card-top"><span className="native-agentic-card-icon" aria-hidden="true">{icon}</span><span className="native-agentic-type"><i /> AI AGENT</span></span>
                           <span className="native-agentic-card-title">{plugin.title}</span>
                           <span className="native-agentic-card-description">{plugin.description || "An AI-powered tool for scientific workflows."}</span>
-                          <span className="native-agentic-card-meta"><span>Agentic workflow</span>{plugin.version && <span>v{plugin.version}</span>}</span>
+                          <span className="native-agentic-card-meta"><span>Agentic workflow</span>{plugin.version && <span>v{plugin.version}</span>}<RunnableBadge plugin={plugin} /></span>
                         </button>
                       </Card>
                     </div>;
@@ -223,7 +251,7 @@ export default function Workbench({ state, onStateChange, onOpen, view = "all" }
                           <span className="native-workbench-app-copy">
                             <span className="native-workbench-app-title">{plugin.title}</span>
                             <span className="native-workbench-app-description">{plugin.description || "Open this Workbench plugin."}</span>
-                            <span className="native-workbench-app-meta"><span>{category.title}</span>{plugin.version && <span>v{plugin.version}</span>}</span>
+                            <span className="native-workbench-app-meta"><span>{category.title}</span>{plugin.version && <span>v{plugin.version}</span>}<RunnableBadge plugin={plugin} /></span>
                           </span>
                         </button>
                       </Card>
@@ -233,7 +261,7 @@ export default function Workbench({ state, onStateChange, onOpen, view = "all" }
                       ref={element => { cards.current[plugin.slug] = element; }}
                       onClick={() => openPlugin(plugin)}>{plugin.title}</button></h3>
                     <p>{plugin.description}</p>
-                    <div className="native-workbench-meta"><Badge>v{plugin.version}</Badge><span>{plugin.category}</span></div>
+                    <div className="native-workbench-meta"><Badge>v{plugin.version}</Badge><span>{plugin.category}</span><RunnableBadge plugin={plugin} /></div>
                   </Card>
                 ))}
               </div>

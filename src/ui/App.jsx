@@ -516,7 +516,11 @@ export default function App() {
       setService({ source: "ai-chat-hub", label: "Ask OmniBioAI", initialMode: "agent", returnToWorkbench: true });
       return;
     }
-    setService({ url, label, source: "workbench", pluginSlug: slug });
+    // The card already says whether the plugin has a verified sample run, so the page never has to
+    // ask again for a plugin opened from the catalog. It is a boolean here and undefined on a
+    // service built any other way -- a direct link, a deep link, back and forward -- and the page
+    // is handed exactly that, so only those cases look it up.
+    setService({ url, label, source: "workbench", pluginSlug: slug, runnable: plugin?.runnable === true });
   }
 
   function handlePluginBack() {
@@ -771,7 +775,7 @@ export default function App() {
               : (service.url.includes("/_svc/monitor") || service.url.includes("localhost:3000"))
                 ? <GrafanaViewer label={service.label} onBack={() => setService(null)} />
                 : service.source === "workbench" && service.pluginSlug
-                  ? <PluginPage slug={service.pluginSlug} url={service.url} label={service.label} initialRunId={service.initialRunId} backLabel={service.backLabel} onBack={handlePluginBack} />
+                  ? <PluginPage slug={service.pluginSlug} url={service.url} label={service.label} initialRunId={service.initialRunId} backLabel={service.backLabel} onBack={handlePluginBack} runnable={service.runnable} />
                   : <ServiceViewer key={service.openId} url={service.source === "workbench" ? service.url : resolveServiceUrl(service.url)} label={service.label}
                       backLabel={service.source === "workbench" ? "Back to Workbench" : undefined}
                       onBack={() => setService(null)} />

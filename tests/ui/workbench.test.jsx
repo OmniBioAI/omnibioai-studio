@@ -120,6 +120,9 @@ describe("Native Workbench catalog", () => {
     const user = userEvent.setup(); const onOpen = vi.fn(); render(<Harness onOpen={onOpen} />);
     await screen.findByRole("button", { name: "Open System Health" });
     await user.tab(); expect(screen.getByRole("textbox", { name: "Search applications" })).toHaveFocus();
+    // The "Runnable only" filter sits with the search box, before the category group, so it takes
+    // the tab stop between them. Its own behaviour is covered in workbench-runnable-badge.test.jsx.
+    await user.tab(); expect(screen.getByRole("checkbox", { name: /Runnable only/ })).toHaveFocus();
     await user.tab(); expect(screen.getByRole("button", { name: "All 3" })).toHaveFocus();
     await user.tab(); await user.keyboard(" ");
     expect(screen.getByRole("button", { name: "Dashboard 1" })).toHaveAttribute("aria-pressed", "true");

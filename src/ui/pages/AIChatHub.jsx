@@ -66,7 +66,8 @@ export default function AIChatHub({ initialMode = "ask", onBack }) {
         <ServiceViewer url={resolveEmbeddedServiceUrl(CHAT_DESTINATIONS.ask.url)} label={CHAT_DESTINATIONS.ask.label} onBack={onBack} hideHeader />
       </div>
       {agentVisited && <div id="ai-chat-panel-agent" className="ai-chat-hub__agent" role="tabpanel" aria-labelledby="ai-chat-tab-agent" hidden={activeMode !== "agent"}>
-        <PluginPage slug="bio_agent" label={CHAT_DESTINATIONS.agent.label} backLabel="Back to Ask OmniBioAI" onBack={() => selectMode("ask")} />
+        {/* No card here to read the flag from, so no badge rather than a second request. */}
+        <PluginPage slug="bio_agent" label={CHAT_DESTINATIONS.agent.label} backLabel="Back to Ask OmniBioAI" onBack={() => selectMode("ask")} runnable={false} />
       </div>}
       <div id="ai-chat-panel-literature" role="tabpanel" aria-labelledby="ai-chat-tab-literature" hidden={activeMode !== "literature"}>
         <ServiceViewer url={resolveEmbeddedServiceUrl(CHAT_DESTINATIONS.literature.url)} label={CHAT_DESTINATIONS.literature.label} onBack={onBack} hideHeader />
