@@ -7,6 +7,24 @@ Format: [Keep a Changelog](https://keepachangelog.com)
 ## [Unreleased]
 
 ---
+## [0.9.7-beta] — 2026-12-23
+### Added
+- Native run forms and "Use sample data" for many more plugins; 179 plugins now have verified sample runs.
+- Sample data for plugins that had none, and directory inputs delivered as a single archive.
+- Molecular docking runs in its own image with AutoDock Vina 1.2.7.
+- Drug–target binding affinity and enzyme EC classifier ship their model weights in the image, so runs need no download.
+- "Run selected node" in the workflow builder now runs on the server.
+- Test verdicts for six GPU plugins.
+### Changed
+- scanpy import and QC filter run through the shared run form and accept uploaded files.
+- New images for histopath nuclei segmentation, microbiome taxonomic classifier and nanopore methylation caller.
+### Fixed
+- Executors use the resolved inputs; run forms carry the executor parameters; eqtl_linker and gwas_popgen write the manifest the artifact API reads.
+- Three classifier test verdicts.
+### Security
+- Security and input-handling improvements.
+
+---
 ## [0.9.6-beta] — 2026-12-19 — Plugins that run
 
 ### Added
