@@ -82,6 +82,29 @@ async function openFromCatalog(name) {
   return waitFor(() => screen.getByTestId("plugin-page"));
 }
 
+async function openByPath(pathname) {
+  window.history.replaceState({}, "", pathname);
+  getCurrentUser.mockResolvedValueOnce({ userId: 1, email: "user@test", permissions: [] });
+  render(<App />);
+  return waitFor(() => screen.getByTestId("plugin-page"));
+}
+
+describe("opening a plugin by its own address", () => {
+  // A direct link, a deep link and back/forward all build the service without a card, so the page
+  // has to be told nothing rather than told "false": undefined is what sends it to the catalog.
+  it("leaves the flag unset for a direct /studio/plugins/<slug> path", async () => {
+    const page = await openByPath("/studio/plugins/rna");
+    expect(page).toHaveAttribute("data-slug", "rna");
+    expect(page).toHaveAttribute("data-runnable", "undefined");
+  });
+
+  it("leaves the flag unset for a deep link", async () => {
+    const page = await openByPath("/studio?plugin=rna");
+    expect(page).toHaveAttribute("data-slug", "rna");
+    expect(page).toHaveAttribute("data-runnable", "undefined");
+  });
+});
+
 describe("opening a plugin from the catalog", () => {
   it("hands the card's flag to the plugin page without asking for the catalog again", async () => {
     const page = await openFromCatalog("Open runnable card");
