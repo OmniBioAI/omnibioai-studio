@@ -18,7 +18,8 @@ export default function DataHub() {
   return <section className="data-hub"><header><h1>Data</h1><p>Find, manage, and import governed datasets.</p></header>
     <div role="tablist" aria-label="Data sections">{tabs.map(([label]) => <button key={label} type="button" role="tab" aria-selected={active === label} onClick={() => setActive(label)}>{label}</button>)}</div>
     <div role="tabpanel" aria-label={active}>{slug
-      ? <PluginPage key={slug} slug={slug} label={active} hideBack />
+      ? /* No card here to read the flag from, so no badge rather than a second request. */
+        <PluginPage key={slug} slug={slug} label={active} hideBack runnable={false} />
       : <BioRepository key={active} view={active === "Capacity" ? "capacity" : "browse"} />}</div>
   </section>;
 }

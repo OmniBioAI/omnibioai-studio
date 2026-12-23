@@ -78,3 +78,18 @@ describe("Runnable badge on the plugin detail page", () => {
     expect(loadWorkbenchCatalog).not.toHaveBeenCalled();
   });
 });
+
+describe("what makes the page ask the catalog", () => {
+  it("only an undefined flag does; a stated one never does", async () => {
+    loadPluginDescriptor.mockResolvedValue(native);
+    loadWorkbenchCatalog.mockResolvedValue(catalogWith(true));
+
+    const { rerender } = render(<PluginPage slug="rna" label="RNA Analysis" onBack={vi.fn()} runnable={false} />);
+    expect(await screen.findByTestId("generic-runner")).toBeInTheDocument();
+    expect(loadWorkbenchCatalog).not.toHaveBeenCalled();
+
+    rerender(<PluginPage slug="rna" label="RNA Analysis" onBack={vi.fn()} />);
+    expect(await screen.findByText("Runnable")).toBeInTheDocument();
+    expect(loadWorkbenchCatalog).toHaveBeenCalledOnce();
+  });
+});
