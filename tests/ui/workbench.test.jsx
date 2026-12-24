@@ -63,8 +63,10 @@ describe("Native Workbench catalog", () => {
     expect(screen.queryByText("OmniBioAI")).not.toBeInTheDocument();
     expect(screen.getAllByRole("heading", { level: 3 }).map(el => el.textContent)).toEqual(["System Health", "RNA Analysis", "Quality Control"]);
     expect(screen.getByText("Transcript processing")).toBeInTheDocument();
-    expect(screen.getByText("v2.0")).toBeInTheDocument();
-    expect(screen.getByText("v")).toBeInTheDocument();
+    // The manifest version is not on the card any more. The second of these used to assert a bare "v",
+    // which is what the card rendered for a plugin whose manifest carries no version at all.
+    expect(screen.queryByText("v2.0")).not.toBeInTheDocument();
+    expect(screen.queryByText("v")).not.toBeInTheDocument();
     const filters = within(screen.getByRole("group", { name: "Plugin categories" }));
     expect(filters.getByRole("button", { name: "All 3" })).toHaveAttribute("aria-pressed", "true");
     expect(filters.getByRole("button", { name: "Analysis 2" })).toBeInTheDocument();

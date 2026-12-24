@@ -58,6 +58,26 @@ describe("Runnable badge", () => {
   });
 });
 
+describe("Plugin card metadata", () => {
+  // A plugin's `version` is a manifest field, the same string on nearly every plugin, and it is not the
+  // version of anything a reader can compare it to. The card shows the category and whether a sample run
+  // verified the plugin; the number is left out rather than offered as a release.
+  it("does not show the manifest version on a card", async () => {
+    render(<Harness />);
+    await screen.findByRole("button", { name: "Open RNA Analysis" });
+    expect(within(card("RNA Analysis")).queryByText("v2.0")).toBeNull();
+    expect(within(card("Converter")).queryByText("v1.2")).toBeNull();
+    expect(screen.queryByText(/^v\d/)).toBeNull();
+  });
+
+  it("still shows the category and the runnable badge", async () => {
+    render(<Harness />);
+    await screen.findByRole("button", { name: "Open RNA Analysis" });
+    expect(within(card("RNA Analysis")).getByText("analysis")).toBeInTheDocument();
+    expect(within(card("RNA Analysis")).getByText("Runnable")).toBeInTheDocument();
+  });
+});
+
 describe("Runnable only filter", () => {
   it("is offered with the number of runnable applications", async () => {
     render(<Harness />);
