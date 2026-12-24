@@ -236,7 +236,7 @@ export default function Workbench({ state, onStateChange, onOpen, view = "all" }
                           <span className="native-agentic-card-top"><span className="native-agentic-card-icon" aria-hidden="true">{icon}</span><span className="native-agentic-type"><i /> AI AGENT</span></span>
                           <span className="native-agentic-card-title">{plugin.title}</span>
                           <span className="native-agentic-card-description">{plugin.description || "An AI-powered tool for scientific workflows."}</span>
-                          <span className="native-agentic-card-meta"><span>Agentic workflow</span>{plugin.version && <span>v{plugin.version}</span>}<RunnableBadge plugin={plugin} /></span>
+                          <span className="native-agentic-card-meta"><span>Agentic workflow</span><RunnableBadge plugin={plugin} /></span>
                         </button>
                       </Card>
                     </div>;
@@ -251,7 +251,7 @@ export default function Workbench({ state, onStateChange, onOpen, view = "all" }
                           <span className="native-workbench-app-copy">
                             <span className="native-workbench-app-title">{plugin.title}</span>
                             <span className="native-workbench-app-description">{plugin.description || "Open this Workbench plugin."}</span>
-                            <span className="native-workbench-app-meta"><span>{category.title}</span>{plugin.version && <span>v{plugin.version}</span>}<RunnableBadge plugin={plugin} /></span>
+                            <span className="native-workbench-app-meta"><span>{category.title}</span><RunnableBadge plugin={plugin} /></span>
                           </span>
                         </button>
                       </Card>
@@ -261,7 +261,7 @@ export default function Workbench({ state, onStateChange, onOpen, view = "all" }
                       ref={element => { cards.current[plugin.slug] = element; }}
                       onClick={() => openPlugin(plugin)}>{plugin.title}</button></h3>
                     <p>{plugin.description}</p>
-                    <div className="native-workbench-meta"><Badge>v{plugin.version}</Badge><span>{plugin.category}</span><RunnableBadge plugin={plugin} /></div>
+                    <div className="native-workbench-meta"><span>{plugin.category}</span><RunnableBadge plugin={plugin} /></div>
                   </Card>
                 ))}
               </div>
