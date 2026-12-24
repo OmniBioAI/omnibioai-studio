@@ -145,7 +145,7 @@ export default function QueryRenderer({ descriptor }) {
   }
 
   return <div className="native-plugin-page">
-    {/* Below the query, never instead of it: a sample run leaves the form, the results and any
+    {/* Above the query, never instead of it: a sample run leaves the form, the results and any
         open detail untouched. Absent unless the server sent a sample section for this plugin. */}
     {descriptor.sample ? <QuerySampleRun slug={descriptor.plugin.slug} sample={descriptor.sample} /> : null}
     <Panel><PanelHeader title="Query" /><PanelBody>

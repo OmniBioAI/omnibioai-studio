@@ -8,7 +8,7 @@ function formatBytes(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-// "Run sample" for a query page. A panel of its own, below the query: starting a sample run adds
+// "Run sample" for a query page. A panel of its own, above the query: starting a sample run adds
 // the run's id and nothing else, so the search form, its results and any open detail all stay
 // exactly where they were. There is no form to fill here and no input to paste -- the sample is
 // the plugin's own, and the server stages it -- so this is one button and one line of outcome,
