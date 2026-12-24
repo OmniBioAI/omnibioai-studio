@@ -7,6 +7,15 @@ Format: [Keep a Changelog](https://keepachangelog.com)
 ## [Unreleased]
 
 ---
+## [0.9.8-beta] — 2026-12-26
+### Added
+- The plugin catalog shows which plugins have a verified sample run, and can be filtered to show only those.
+### Changed
+- The API gateway's generic service route no longer forwards to Workbench; use the documented service paths.
+### Security
+- Access-control and input-handling improvements.
+
+---
 ## [0.9.7-beta] — 2026-12-23
 ### Added
 - Native run forms and "Use sample data" for many more plugins; 179 plugins now have verified sample runs.
