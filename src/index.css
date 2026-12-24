@@ -884,3 +884,12 @@ a:focus:not(:focus-visible) {
 @media (max-width: 600px) { .connections-grid { grid-template-columns: 1fr; } .connections-shared-card { grid-column: auto; } }
 @media (max-width: 480px) { .connections-actions { align-items: stretch; flex-direction: column; } .connections-actions button { width: 100%; } }
 .studio-nav-section-toggle{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:44px;margin-top:8px;padding:8px;background:transparent;border:0;color:var(--color-text-muted);font:600 var(--font-size-xs)/1 var(--mono);letter-spacing:.12em;text-transform:uppercase}.studio-nav-subgroup{padding:10px 10px 4px 32px;color:var(--color-text-muted);font:600 var(--font-size-xs)/1 var(--mono);letter-spacing:.08em;text-transform:uppercase}.studio-settings-entry{padding:8px;border-top:1px solid var(--border)}.studio-settings-entry button{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:8px;border:1px solid transparent;border-radius:var(--radius-sm);background:transparent;color:var(--color-text-muted);font:inherit}.studio-settings-entry button[aria-current=page]{color:var(--accent);border-color:rgba(0,229,160,.15);background:rgba(0,229,160,.08)}.studio-settings-entry svg{width:16px;height:16px}.studio-sidebar-wrap nav{scrollbar-width:thin;scrollbar-color:var(--border2) transparent}
+
+/* "Run sample" on a query page (QuerySampleRun). The query itself keeps its own styling; this is
+   a panel above it, so it only needs the small text the button sits with. */
+.query-sample__description { margin: 0 0 0.5rem; }
+.query-sample__meta { margin: 0 0 0.75rem; font-size: 0.875rem; opacity: 0.8; }
+.query-sample__restrictions { margin: 0 0 0.75rem; font-size: 0.875rem; }
+.query-sample__restrictions ul { margin: 0.25rem 0 0; padding-left: 1.25rem; }
+.query-sample__reason { margin: 0.5rem 0 0; font-size: 0.875rem; opacity: 0.8; }
+.query-sample__started { margin: 0.5rem 0 0; font-size: 0.875rem; }

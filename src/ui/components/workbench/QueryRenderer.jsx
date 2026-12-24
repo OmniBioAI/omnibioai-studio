@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Panel, PanelBody, PanelHeader } from "../UI";
 import PluginForm from "./PluginForm";
+import QuerySampleRun from "./QuerySampleRun";
 import { resolveWorkbenchComponent } from "./componentRegistry";
 import { ResultsTableRow } from "./results/ResultsTable";
 import { rowKeys, scalarText, valueAt } from "../../lib/pluginUiContracts";
@@ -144,6 +145,9 @@ export default function QueryRenderer({ descriptor }) {
   }
 
   return <div className="native-plugin-page">
+    {/* Above the query, never instead of it: a sample run leaves the form, the results and any
+        open detail untouched. Absent unless the server sent a sample section for this plugin. */}
+    {descriptor.sample ? <QuerySampleRun slug={descriptor.plugin.slug} sample={descriptor.sample} /> : null}
     <Panel><PanelHeader title="Query" /><PanelBody>
       {descriptor.operations && <div className="plugin-field" data-field-id="operation">
         <label htmlFor="plugin-operation">Operation</label>
