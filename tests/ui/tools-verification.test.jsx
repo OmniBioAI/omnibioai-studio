@@ -35,7 +35,9 @@ describe("toolVerification", () => {
   it("maps the TES verification block to a badge with a tooltip", () => {
     expect(toolVerification(TOOLS[0])).toMatchObject({ status: "runnable", label: "Runnable", testedAt: "2026-11-09", title: "Tested end to end on 2026-11-09" });
     expect(toolVerification(TOOLS[2])).toMatchObject({ status: "not_working", label: "Not working", title: "Failed end to end on 2026-11-09: upstream HTTP 404 not found" });
-    expect(toolVerification(TOOLS[1])).toMatchObject({ status: "out_of_scope", label: null, listedByDefault: false, title: "end-to-end verification covers HTTP tools only" });
+    expect(toolVerification(TOOLS[1])).toMatchObject({ status: "out_of_scope", label: "Not verified", className: "tool-card__badge--not-yet-tested",
+      listedByDefault: false, title: "end-to-end verification covers HTTP tools only" });
+    expect(toolVerification({ tool_id: "x", verification: { status: "out_of_scope" } }).title).toBe("Not covered by end-to-end verification");
     expect(toolVerification(TOOLS[0]).listedByDefault).toBe(true);
     expect(toolVerification(TOOLS[2]).listedByDefault).toBe(false);
   });
@@ -75,10 +77,12 @@ describe("Tools page verification badges", () => {
     expect(screen.getByText("Showing 5 of 5 tools (1 runnable)")).toBeInTheDocument();
     expect(screen.getByText("broken_api")).toBeInTheDocument();
     expect(screen.getByText("Not working")).toHaveAttribute("title", "Failed end to end on 2026-11-09: upstream HTTP 404 not found");
-    expect(screen.getAllByText("Not yet tested")).toHaveLength(1);   // legacy_tool only; fastqc is out of scope
+    expect(screen.getAllByText("Not yet tested")).toHaveLength(1);   // legacy_tool only
+    expect(screen.getByText("Not verified")).toHaveAttribute("title", "end-to-end verification covers HTTP tools only");   // fastqc: out of scope
+    expect(screen.getByText("Not verified")).toHaveClass("tool-card__badge--not-yet-tested");
     expect(screen.getByText("bwa_x86")).toBeInTheDocument();
     expect(screen.getByText("Unavailable")).toHaveAttribute("title", "No backend can run this tool right now: x86_64-only container image; this host is aarch64");
-    expect(document.querySelectorAll(".tool-card__badge")).toHaveLength(4);
+    expect(document.querySelectorAll(".tool-card__badge")).toHaveLength(5);
     fireEvent.click(screen.getByRole("checkbox", { name: "Runnable only" }));
     expect(screen.getByText(/Showing 1 of 1 tools/)).toBeInTheDocument();
   });

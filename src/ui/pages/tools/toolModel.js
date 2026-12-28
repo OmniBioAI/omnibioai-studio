@@ -21,7 +21,7 @@ export const TOOL_BACKENDS = ["Any", ...BACKENDS.map(b => b.label)];
 
 // End-to-end verification status, as served by TES on /api/tools ("verification" block):
 // runnable / not_working / not_yet_tested; out_of_scope for a tool no end-to-end run has
-// covered yet (no badge); "unavailable" when no configured backend can run it right now
+// covered yet ("Not verified", styled like "Not yet tested"); "unavailable" when no configured backend can run it right now
 // (Slurm not answering, an x86_64-only image on an ARM64 host, a backend whose handshake
 // failed). Only runnable tools are listed by default ("Runnable only"); the others are
 // shown, with their badge, behind "Show all".
@@ -29,7 +29,7 @@ export const VERIFICATION = {
   runnable: { label: "Runnable", className: "tool-card__badge--runnable" },
   not_working: { label: "Not working", className: "tool-card__badge--not-working" },
   not_yet_tested: { label: "Not yet tested", className: "tool-card__badge--not-yet-tested" },
-  out_of_scope: { label: null, className: null },
+  out_of_scope: { label: "Not verified", className: "tool-card__badge--not-yet-tested" },
   unavailable: { label: "Unavailable", className: "tool-card__badge--unavailable" },
 };
 

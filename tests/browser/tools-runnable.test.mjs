@@ -132,13 +132,16 @@ for (const width of [1440, 390]) {
       await page.getByRole("checkbox", { name: "Runnable only" }).uncheck();
       await page.getByText("Showing 6 of 6 tools (3 runnable)").waitFor();
       const labels = await page.locator(".tool-card__badge").allTextContents();
-      assert.deepEqual([...labels].sort(), ["Not working", "Not yet tested", "Runnable", "Runnable", "Runnable"]);
+      assert.deepEqual([...labels].sort(), ["Not verified", "Not working", "Not yet tested", "Runnable", "Runnable", "Runnable"]);
       const broken = page.locator(".tool-card", { hasText: "retired_gene_api" }).locator(".tool-card__badge");
       assert.equal(await broken.textContent(), "Not working");
       assert.equal(await broken.getAttribute("title"), "Failed end to end on 2026-11-09: upstream HTTP 404 not found");
       await capture(page, ".tools-page", "tools-show-all", width);
 
-      assert.equal(await page.locator(".tool-card", { hasText: "fastqc" }).locator(".tool-card__badge").count(), 0, "out-of-scope tool carries no badge");
+      const unverified = page.locator(".tool-card", { hasText: "fastqc" }).locator(".tool-card__badge");
+      assert.equal(await unverified.textContent(), "Not verified", "out-of-scope tool carries a Not verified badge");
+      assert.equal(await unverified.getAttribute("title"), "end-to-end verification covers HTTP tools only");
+      assert.match(await unverified.getAttribute("class"), /tool-card__badge--not-yet-tested/);
       await page.getByRole("checkbox", { name: "Runnable only" }).check();
       await page.getByText(/Showing 3 of 3 tools/).waitFor();
       assert.deepEqual(errors, []);
