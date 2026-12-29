@@ -53,7 +53,7 @@ export default function ToolsList({ cards: allCards, verified, servers = [], run
   const listed = visible.length ? [...visible, ...visibleCatalog] : visibleCatalog;
   const totalCounts = useMemo(() => backendCounts(cards), [cards]);
   const availability = useMemo(() => backendAvailability(servers), [servers]);
-  const runnableCount = cards.filter(tool => tool.verification.status === "runnable").length;
+  const runnableCount = cards.filter(tool => tool.verification.listedByDefault).length;   // the same set "Runnable only" lists
   const hiddenCount = cards.filter(tool => !tool.verification.listedByDefault).length;
   const empty = listed.length ? null : emptyState({
     total: cards.length, afterStatus: afterStatus.length, afterBackend: afterBackend.length, afterCategory: afterCategory.length,
@@ -72,7 +72,7 @@ export default function ToolsList({ cards: allCards, verified, servers = [], run
       </header>
 
       <div className="tools-docs__stats" role="list" aria-label="Tools per backend">
-        {BACKENDS.map(b => {
+        {BACKENDS.filter(b => availability[b.label] || totalCounts[b.label] > 0).map(b => {   // no server and no tools: not shown
           const state = availability[b.label] || "unknown";
           return <div key={b.key} role="listitem" className={`tools-docs__stat tools-docs__stat--${state}`}
             title={state === "unavailable" ? `${b.label} backend unavailable` : state === "available" ? `${b.label} backend available` : `No ${b.label} backend configured`}>
@@ -109,7 +109,7 @@ export default function ToolsList({ cards: allCards, verified, servers = [], run
         ? `Showing ${visible.length} of ${cards.length} tools (verification status unavailable)`
         : showAll
           ? `Showing ${visible.length} of ${cards.length} tools (${runnableCount} runnable)`
-          : `Showing ${visible.length} of ${cards.length - hiddenCount} tools (${runnableCount} runnable; ${hiddenCount} not working, not yet tested or unavailable hidden)`}</p>
+          : `Showing ${visible.length} of ${cards.length - hiddenCount} tools (${runnableCount} runnable; ${hiddenCount} not runnable hidden)`}</p>
 
       {empty ? <div className="tools-empty" role="status">
         <strong>{empty.title}</strong>
