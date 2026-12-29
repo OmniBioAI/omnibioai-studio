@@ -49,6 +49,35 @@ const GENERIC = "query_sample_generic";
 const descriptor = queryDescriptor(GENERIC);
 const withSample = { ...descriptor, sample };
 
+// The shape the real query applications use: schema 2 in operations mode -- a list of operations
+// and a default, with each operation's inputs and result inside it, and no top-level inputs or
+// result. Same top-level keys as theirs; synthetic values.
+function operationsDescriptor(slug, overrides = {}) {
+  return {
+    schema_version: 2,
+    plugin: { slug, name: `Application ${slug}`, version: "1", description: "", category: "ml" },
+    renderer: "query",
+    native_supported: true,
+    outputs: [],
+    capabilities: { query: true },
+    endpoints: { query: `/plugins/${slug}/api/ui-query/` },
+    operations: [
+      {
+        id: "search", label: "Search",
+        inputs: [{ id: "term", component: "text", format: "text", label: "Term", description: "Search", required: false }],
+        result: { presentation: "table", rows_path: "results", row_key: "id", columns: [{ key: "id", label: "ID" }] },
+      },
+      {
+        id: "lookup", label: "Lookup",
+        inputs: [{ id: "accession", component: "text", format: "text", label: "Accession", description: "Lookup", required: true }],
+        result: { presentation: "table", rows_path: "results", row_key: "id", columns: [{ key: "id", label: "ID" }] },
+      },
+    ],
+    default_operation: "search",
+    ...overrides,
+  };
+}
+
 // The query applications that ship a runnable sample today. Each resolves to a renderer of its own
 // (by slug) rather than to QueryRenderer, except multiqc_wrapper, whose page wraps QueryRenderer.
 const SAMPLE_APPLICATIONS = ["bio_agent", "drug_target_intelligence", "histopathology_cv", "multiqc_wrapper"];
@@ -85,7 +114,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe("Run sample on a query application's page", () => {
   for (const slug of SAMPLE_APPLICATIONS) {
     it(`offers it once on ${slug}'s own page, and runs that application's sample`, async () => {
-      const served = queryDescriptor(slug, { sample });
+      const served = operationsDescriptor(slug, { sample });
       serve(served);
       await openPage(served);
       const buttons = screen.getAllByRole("button", { name: "Run sample" });
@@ -96,6 +125,14 @@ describe("Run sample on a query application's page", () => {
       expect(sampleCalls()[0][0]).toContain(`/plugins/${slug}/api/ui-sample/`);
     });
   }
+
+  it("offers it once on an operations-mode query page with no renderer of its own", async () => {
+    const served = operationsDescriptor(GENERIC, { sample });
+    serve(served);
+    await openPage(served);
+    expect(screen.getAllByRole("button", { name: "Run sample" })).toHaveLength(1);
+    expect(screen.getByLabelText(/Operation/)).toBeInTheDocument();
+  });
 
   it("offers it once on a query page with no renderer of its own", async () => {
     serve(withSample);
@@ -235,5 +272,138 @@ describe("the sample section on a query descriptor", () => {
   it("refuses an unknown top-level key, sample or not", () => {
     const broken = { ...withSample, run: { endpoint: `/plugins/${GENERIC}/api/run/` } };
     expect(() => validatePluginDescriptor(structuredClone(broken), GENERIC)).toThrow();
+  });
+});
+
+// Every way validatePluginDescriptor can accept a descriptor, each with a sample section that is
+// well-formed for it. A run form's sample has to name the form's own fields; the others need not.
+const plugin = { slug: GENERIC, name: `Application ${GENERIC}`, version: "1", description: "", category: "ml" };
+const runFormSample = {
+  ...sample,
+  inputs: { input_file: { format: "tsv", file_names: ["table.tsv"], file_count: 1, bytes: 2048, pasteable: false } },
+  params: {},
+};
+const PATHS = {
+  "schema 2, single query": { build: () => queryDescriptor(GENERIC), good: sample },
+  "schema 2, operations": { build: () => operationsDescriptor(GENERIC), good: sample },
+  "schema 1, query": {
+    build: () => ({
+      schema_version: 1, plugin, renderer: "query", native_supported: true,
+      inputs: [{ id: "term", component: "text", label: "Term", description: "Search", required: false, format: "text" }],
+      outputs: [],
+      capabilities: { query: true },
+      endpoints: { query: `/plugins/${GENERIC}/api/ui-query/` },
+      result: { presentation: "table", rows_path: "results", columns: [{ key: "id", label: "ID" }] },
+    }),
+    good: sample,
+  },
+  "schema 1, not native": { build: () => ({ schema_version: 1, plugin, renderer: "query", native_supported: false }), good: sample },
+  "schema 1, informational": {
+    build: () => ({
+      schema_version: 1, plugin, renderer: "informational", native_supported: true,
+      inputs: [], outputs: [], capabilities: { read_only: true },
+      content: { summary: "Read-only records.", sections: [] },
+    }),
+    good: sample,
+  },
+  "schema 1, run form": {
+    build: () => ({
+      schema_version: 1, plugin, renderer: "async_analysis", native_supported: true,
+      inputs: [{ id: "input_file", label: "Input File", description: "TSV", required: true, format: "tsv", component: "file", multiple: false, accept: ".tsv" }],
+      outputs: [{ id: "output", label: "Output", description: "artifact", format: "tsv" }],
+      capabilities: { submit: true, status: true, logs: true, artifacts: true, downloads: true },
+      endpoints: {
+        submit: `/plugins/${GENERIC}/api/run/`,
+        status: `/plugins/${GENERIC}/api/status/{run_id}/`,
+        logs: `/plugins/${GENERIC}/api/log/{run_id}/`,
+        artifacts: `/plugins/${GENERIC}/api/artifacts/{run_id}/`,
+        download: `/plugins/${GENERIC}/api/ui-artifacts/{run_id}/{artifact_id}/download/`,
+      },
+    }),
+    good: runFormSample,
+  },
+};
+
+// The fields the sample panels read, each malformed on its own -- a bounded set, one case per
+// field, plus the bounds of runtime_restrictions, whose items the panel renders one by one.
+function without(good, key) { const copy = { ...good }; delete copy[key]; return copy; }
+const MALFORMED = {
+  available: good => ({ ...good, available: "yes" }),
+  reason: good => ({ ...good, available: false, reason: null }),
+  description: good => ({ ...good, description: 42 }),
+  provenance: good => ({ ...good, provenance: {} }),
+  licence: good => ({ ...good, licence: ["synthetic"] }),
+  "total_bytes (not an integer)": good => ({ ...good, total_bytes: "1994" }),
+  "total_bytes (negative)": good => ({ ...good, total_bytes: -5 }),
+  "runtime_restrictions (missing)": good => without(good, "runtime_restrictions"),
+  "runtime_restrictions (an item that is not text)": good => ({ ...good, runtime_restrictions: [{ x: 1 }] }),
+  "runtime_restrictions (an item over 500 characters)": good => ({ ...good, runtime_restrictions: ["x".repeat(501)] }),
+  "runtime_restrictions (more than 20 items)": good => ({ ...good, runtime_restrictions: Array.from({ length: 21 }, (_, i) => `r${i}`) }),
+  "requires (missing)": good => without(good, "requires"),
+  "requires (gpu not a boolean)": good => ({ ...good, requires: { gpu: "no", network: false } }),
+};
+
+describe("a malformed sample section is dropped on every path", () => {
+  for (const [path, { build, good }] of Object.entries(PATHS)) {
+    it(`keeps a well-formed one: ${path}`, () => {
+      const parsed = validatePluginDescriptor({ ...build(), sample: structuredClone(good) }, GENERIC);
+      expect(parsed.sample).toEqual(good);
+    });
+    for (const [field, bad] of Object.entries(MALFORMED)) {
+      it(`drops it, and keeps the descriptor, when ${field} is malformed: ${path}`, () => {
+        const parsed = validatePluginDescriptor({ ...build(), sample: structuredClone(bad(good)) }, GENERIC);
+        expect(parsed.plugin.slug).toBe(GENERIC);
+        expect(parsed).not.toHaveProperty("sample");
+      });
+    }
+  }
+
+  it("drops a run form's sample that names an input the form does not have", () => {
+    const { build } = PATHS["schema 1, run form"];
+    const parsed = validatePluginDescriptor({ ...build(), sample: structuredClone(sample) }, GENERIC);
+    expect(parsed).not.toHaveProperty("sample");
+  });
+
+  // Through the page as well, on the query paths where the panel would otherwise render.
+  for (const path of ["schema 1, query", "schema 2, single query", "schema 2, operations"]) {
+    for (const [field, bad] of Object.entries(MALFORMED)) {
+      it(`the page renders without a panel when ${field} is malformed: ${path}`, async () => {
+        const served = { ...PATHS[path].build(), sample: bad(PATHS[path].good) };
+        serve(served);
+        render(<PluginPage slug={GENERIC} label={GENERIC} onBack={() => {}} runnable />);
+        await waitFor(() => expect(fetch).toHaveBeenCalled());
+        await waitFor(() => expect(screen.queryByText(/Loading plugin/)).toBeNull());
+        expect(screen.getByRole("button", { name: "Search" })).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Run sample" })).toBeNull();
+        expect(screen.queryByText("Sample run")).toBeNull();
+      });
+    }
+  }
+});
+
+// A forbidden key is not a malformed section: it refuses the whole descriptor, on every path. The
+// hostile-and-malformed cases are the ones that pin the order -- the forbidden-metadata check runs
+// before a malformed sample is dropped. Were the sample dropped first, the key would go with it and
+// the descriptor would be accepted.
+describe("a forbidden key in the sample section refuses the whole descriptor", () => {
+  for (const [path, { build, good }] of Object.entries(PATHS)) {
+    it(`refuses a forbidden key in a well-formed sample: ${path}`, () => {
+      expect(() => validatePluginDescriptor({ ...build(), sample: { ...structuredClone(good), token: "x" } }, GENERIC))
+        .toThrow("Forbidden plugin metadata.");
+    });
+    it(`refuses a forbidden key nested inside the sample: ${path}`, () => {
+      const nested = { ...structuredClone(good), requires: { gpu: false, network: false, api_key: "x" } };
+      expect(() => validatePluginDescriptor({ ...build(), sample: nested }, GENERIC))
+        .toThrow("Forbidden plugin metadata.");
+    });
+    it(`refuses a forbidden key that is also malformed, rather than dropping it: ${path}`, () => {
+      expect(() => validatePluginDescriptor({ ...build(), sample: { available: "yes", secret: "x" } }, GENERIC))
+        .toThrow("Forbidden plugin metadata.");
+    });
+  }
+  it("refuses a forbidden key in a run form's sample that names an input the form does not have", () => {
+    const { build } = PATHS["schema 1, run form"];
+    expect(() => validatePluginDescriptor({ ...build(), sample: { ...structuredClone(sample), token: "x" } }, GENERIC))
+      .toThrow("Forbidden plugin metadata.");
   });
 });
