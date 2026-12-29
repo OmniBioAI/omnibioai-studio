@@ -148,11 +148,11 @@ for (const width of [1440, 390]) {
   test(`tools list at ${width}px: backend strip, single filter row, dense cards, side panel`, async () => {
     const { context, page, errors } = await open("/studio/tools", width);
     try {
-      await page.getByText("Showing 3 of 3 tools (3 runnable; 4 not working, not yet tested or unavailable hidden)").waitFor();
+      await page.getByText("Showing 3 of 3 tools (3 runnable; 4 not runnable hidden)").waitFor();
       assert.equal(await page.getByText("7 tools · 3 runnable (43%)").count(), 1);
       const strip = page.getByRole("list", { name: "Tools per backend" });
       const stats = (await strip.getByRole("listitem").allTextContents()).map(t => t.replace(/\s+/g, " ").trim());
-      assert.deepEqual(stats, ["HTTP 5", "Slurm 2 unavailable", "AWS Batch 0", "Azure Batch 0", "GCP Batch 0", "Kubernetes 0", "Local 0"]);
+      assert.deepEqual(stats, ["HTTP 5", "Slurm 2 unavailable"]);   // no configured server and no tools: not shown
       assert.equal(await page.getByRole("status", { name: "Tools shown" }).textContent(), "3 / 7");
       assert.equal(await page.getByRole("checkbox", { name: "Runnable only" }).isChecked(), true);
       assert.equal(await page.getByText("registered with TES").count(), 0);

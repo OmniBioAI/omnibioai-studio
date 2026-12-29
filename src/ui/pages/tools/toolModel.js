@@ -19,17 +19,17 @@ const BACKEND_BY_KEY = Object.fromEntries(BACKENDS.map(b => [b.key, b]));
 const BACKEND_BY_ADAPTER = Object.fromEntries(BACKENDS.flatMap(b => b.adapters.map(a => [a, b.key])));
 export const TOOL_BACKENDS = ["Any", ...BACKENDS.map(b => b.label)];
 
-// End-to-end verification status, as served by TES on /api/tools ("verification" block).
-// HTTP tools are runnable / not_working / not_yet_tested; non-HTTP tools (Slurm, cloud)
-// are out_of_scope: the end-to-end run does not exercise them, so they get no badge
-// and are always listed. Any tool is "unavailable" when no configured backend can run it
-// right now (Slurm not answering, an x86_64-only image on an ARM64 host, a backend whose
-// handshake failed): hidden by default, shown with an "Unavailable" badge behind "Show all".
+// End-to-end verification status, as served by TES on /api/tools ("verification" block):
+// runnable / not_working / not_yet_tested; out_of_scope for a tool no end-to-end run has
+// covered yet ("Not verified", styled like "Not yet tested"); "unavailable" when no configured backend can run it right now
+// (Slurm not answering, an x86_64-only image on an ARM64 host, a backend whose handshake
+// failed). Only runnable tools are listed by default ("Runnable only"); the others are
+// shown, with their badge, behind "Show all".
 export const VERIFICATION = {
   runnable: { label: "Runnable", className: "tool-card__badge--runnable" },
   not_working: { label: "Not working", className: "tool-card__badge--not-working" },
   not_yet_tested: { label: "Not yet tested", className: "tool-card__badge--not-yet-tested" },
-  out_of_scope: { label: null, className: null },
+  out_of_scope: { label: "Not verified", className: "tool-card__badge--not-yet-tested" },
   unavailable: { label: "Unavailable", className: "tool-card__badge--unavailable" },
 };
 
@@ -50,11 +50,10 @@ export function toolVerification(tool) {
       : status === "out_of_scope" ? (reason || "Not covered by end-to-end verification")
         : status === "unavailable" ? `No backend can run this tool right now${reason ? `: ${reason}` : ""}`
           : reason || "Not yet run end to end";
-  // listedByDefault: hidden by default when an HTTP tool is known not to run or has never been
-  // tested, and when no backend can run the tool at all.
+  // listedByDefault: "Runnable only" lists exactly the runnable tools, the same set the header counts.
   return { status, label: VERIFICATION[status].label, className: VERIFICATION[status].className, testedAt, reason, title,
     runId: typeof block.run_id === "string" ? block.run_id : null,
-    listedByDefault: status === "runnable" || status === "out_of_scope" };
+    listedByDefault: status === "runnable" };
 }
 
 export function toolRunsTemporarilyUnavailable(config = globalThis.window?.__OMNIBIOAI_CONFIG__) {
@@ -156,13 +155,13 @@ export function emptyState({ total, afterStatus, afterBackend, afterCategory, af
     return { title: `No runnable ${backend} tools yet: the ${backend} backend isn't available.`, hint: "Show all to browse them.", action: "show-all" };
   }
   if (!showAll && afterStatus === 0) {
-    return { title: "No runnable tools yet.", hint: `Show all to browse the ${total.toLocaleString("en-US")} tools that are not working, not yet tested or unavailable.`, action: "show-all" };
+    return { title: "No runnable tools yet.", hint: `Show all to browse the ${total.toLocaleString("en-US")} tools that are not runnable yet.`, action: "show-all" };
   }
   if (!showAll && backend !== "Any" && afterBackend === 0) {
-    return { title: `No runnable ${backend} tools yet.`, hint: "Show all to browse the not-yet-tested and unavailable ones.", action: "show-all" };
+    return { title: `No runnable ${backend} tools yet.`, hint: "Show all to browse the ones that are not runnable yet.", action: "show-all" };
   }
   if (!showAll && afterCategory === 0 && afterBackend > 0) {
-    return { title: `No runnable ${category === "All" ? "" : `${category} `}tools${backend === "Any" ? "" : ` on ${backend}`} yet.`, hint: "Show all to include tools that are not working, not yet tested or unavailable.", action: "show-all" };
+    return { title: `No runnable ${category === "All" ? "" : `${category} `}tools${backend === "Any" ? "" : ` on ${backend}`} yet.`, hint: "Show all to include tools that are not runnable yet.", action: "show-all" };
   }
   if (query.trim()) return { title: `No tools match “${query.trim()}”.`, hint: "Try another name, or clear the search.", action: "clear-search" };
   if (category !== "All" && afterCategory === 0) return { title: `No ${category} tools${backend === "Any" ? "" : ` run on ${backend}`}.`, hint: "Choose another category or backend." };
