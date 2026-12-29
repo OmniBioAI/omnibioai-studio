@@ -357,6 +357,9 @@ jobs:
             echo
             sed "s/<version>/${GITHUB_REF_NAME#v}/g" .github/release-downloads.md
           } > "$RUNNER_TEMP/release-notes.md"
+          # This catches a leftover <version>. tests/test_release_workflow.py
+          # also checks the notes for any angle bracket, which catches what this
+          # does not look for (a misspelled placeholder such as <ver>).
           if grep -q '<version>' "$RUNNER_TEMP/release-notes.md"; then
             echo "release notes still contain <version>" >&2
             exit 1

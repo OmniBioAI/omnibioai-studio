@@ -112,7 +112,12 @@ def test_the_notes_step_writes_the_section_then_the_downloads(tmp_path):
 
 @pytest.mark.parametrize("tag,version", [("v1.0.0", "1.0.0"), ("v1.1.0-beta", "1.1.0-beta")])
 def test_the_notes_name_the_release_version_not_a_placeholder(tmp_path, tag, version):
-    """The downloads text names some files by <version>; the published notes carry the version itself."""
+    """The downloads text names some files by <version>; the published notes carry the version itself.
+
+    The notes step fails when a <version> is left, so that case fails here on the return code. The angle-bracket
+    assertion catches what the step does not look for, such as a misspelled placeholder: <ver> passes the step and
+    fails this assertion. Keep both, and change them together.
+    """
     assert "<version>" in (ROOT / ".github" / "release-downloads.md").read_text(encoding="utf-8")
     result, notes = _run_notes_step(tmp_path, tag, f"## [{version}] — x\n### Added\n- a\n")
     assert result.returncode == 0, result.stderr
