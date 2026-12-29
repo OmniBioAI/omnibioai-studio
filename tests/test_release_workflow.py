@@ -52,6 +52,17 @@ def test_release_notes_are_the_changelog_section():
     assert (ROOT / ".github" / "release-downloads.md").read_text(encoding="utf-8").startswith("### 📦 Downloads")
 
 
+def test_the_notes_step_always_runs_before_the_release_is_created():
+    """The tests below run the notes step's script; this pins that the release job runs it, and runs it first.
+
+    The release action falls back to an empty body when body_path is missing, so a notes step that was skipped, made
+    conditional, allowed to fail, or moved after the release would publish without notes and the job would stay green.
+    """
+    names = [step.get("name") for step in JOBS["release"]["steps"]]
+    assert names.index("Release notes from the changelog") < names.index("Create GitHub Release"), names
+    assert set(_step("release", "Release notes from the changelog")) == {"name", "run"}
+
+
 def test_section_stops_at_the_next_version_and_drops_the_separator():
     text = "# Changelog\n---\n## [Unreleased]\n\n---\n## [1.0.0] — x\n### Added\n- a\n\n---\n## [0.9.0] — y\n- b\n"
     assert section(text, "1.0.0") == "### Added\n- a"
