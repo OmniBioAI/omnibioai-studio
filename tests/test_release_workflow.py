@@ -6,6 +6,7 @@ does not wait for the macOS build: release-mac uploads the DMGs once that job ha
 """
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -109,6 +110,12 @@ def test_the_notes_step_writes_the_section_then_the_downloads(tmp_path):
 
 
 def test_the_downloads_text_names_no_release_stage():
-    """Every release's notes end with this text, so it says nothing about beta access or a prerelease."""
-    text = (ROOT / ".github" / "release-downloads.md").read_text(encoding="utf-8").lower()
-    assert "beta" not in text and "prerelease" not in text
+    """Every release's notes end with this text, so it says nothing about a release stage or early access.
+
+    Its sections are pinned, so a new section fails whatever it is called; the words cover the existing ones.
+    """
+    text = (ROOT / ".github" / "release-downloads.md").read_text(encoding="utf-8")
+    headings = [line for line in text.splitlines() if line.startswith("#")]
+    assert headings == ["### 📦 Downloads", "### 🚀 Quick Start", "### 📋 Requirements"], headings
+    stage = re.compile(r"\b(alpha|beta|pre-?release|preview|early access|release candidate|nightly)\b", re.I)
+    assert not stage.search(text), stage.findall(text)
