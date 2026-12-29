@@ -119,3 +119,21 @@ def test_the_downloads_text_names_no_release_stage():
     assert headings == ["### 📦 Downloads", "### 🚀 Quick Start", "### 📋 Requirements"], headings
     stage = re.compile(r"\b(alpha|beta|pre-?release|preview|early access|release candidate|nightly)\b", re.I)
     assert not stage.search(text), stage.findall(text)
+
+
+def _is_prerelease(expression, tag):
+    """The release step's prerelease expression, evaluated for a tag the way Actions does: contains() is a substring test."""
+    inner = re.fullmatch(r"\$\{\{\s*(.*?)\s*\}\}", expression).group(1)
+    terms = re.split(r"\s*\|\|\s*", inner)
+    words = [re.fullmatch(r"contains\(github\.ref_name, '([a-z]+)'\)", term).group(1) for term in terms]
+    return any(word in tag for word in words)
+
+
+def test_only_a_beta_or_alpha_tag_is_a_prerelease():
+    """v1.0.0 publishes as a full release; a -beta or -alpha tag as a prerelease (the tag CI decides from the tag alone)."""
+    expression = _step("release", "Create GitHub Release")["with"]["prerelease"]
+    assert expression == "${{ contains(github.ref_name, 'beta') || contains(github.ref_name, 'alpha') }}"
+    assert not _is_prerelease(expression, "v1.0.0")
+    assert not _is_prerelease(expression, "v1.2.3")
+    assert _is_prerelease(expression, "v1.1.0-beta")
+    assert _is_prerelease(expression, "v1.1.0-alpha.1")
