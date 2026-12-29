@@ -71,7 +71,8 @@ describe("Tools list", () => {
     expect(screen.getByText("5 tools · 2 runnable (40%)")).toBeInTheDocument();
     const strip = screen.getByRole("list", { name: "Tools per backend" });
     const items = within(strip).getAllByRole("listitem");
-    expect(items.map(item => item.textContent.replace(/\s+/g, " ").trim())).toEqual(["HTTP 3", "Slurm 2 unavailable", "AWS Batch 0", "Azure Batch 0", "GCP Batch 0", "Kubernetes 0", "Local 0"]);
+    // backends with no configured server and no tools are left out of the strip
+    expect(items.map(item => item.textContent.replace(/\s+/g, " ").trim())).toEqual(["HTTP 3", "Slurm 2 unavailable"]);
     expect(items[1]).toHaveAttribute("title", "Slurm backend unavailable");
     expect(screen.getByRole("search", { name: "Filter tools" })).toBeInTheDocument();
     const runsOn = screen.getByRole("group", { name: "Runs on" });
@@ -79,8 +80,37 @@ describe("Tools list", () => {
     expect(screen.getByRole("combobox", { name: "Category" })).toHaveValue("All");
     expect(screen.getByRole("checkbox", { name: "Runnable only" })).toBeChecked();
     expect(screen.getByRole("status", { name: "Tools shown" })).toHaveTextContent("2 / 5");
-    expect(screen.getByText("Showing 2 of 2 tools (2 runnable; 3 not working, not yet tested or unavailable hidden)")).toBeInTheDocument();
+    expect(screen.getByText("Showing 2 of 2 tools (2 runnable; 3 not runnable hidden)")).toBeInTheDocument();
     expect(screen.queryByText(/registered with TES|live from/)).not.toBeInTheDocument();
+  });
+
+  it("Runnable only lists exactly the runnable tools: out-of-scope tools are hidden and the count equals the header", async () => {
+    const unverified = { slurm: { image: "/sif/x.sif" }, verification: { status: "out_of_scope", tested_at: null, reason: null, run_id: null } };
+    const tools = [...TOOLS,
+      { ...unverified, tool_id: "busco_assess", display_name: "BUSCO", description: "Genome completeness", tags: ["assembly"] },
+      { ...unverified, tool_id: "fastqscreen_check", display_name: "FastQ Screen", description: "Contamination screen", tags: ["qc"] }];
+    tesApiFetch.mockImplementation(path => path === "/api/tools" ? Promise.resolve(tools)
+      : path === "/api/servers" ? Promise.resolve(SERVERS) : path === "/api/runs" ? Promise.resolve(RUNS) : Promise.reject(new Error("404")));
+    render(<Tools />);
+    await screen.findByText("ensembl_lookup");
+    expect(screen.getByText("7 tools · 2 runnable (29%)")).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Tools shown" })).toHaveTextContent("2 / 7");
+    expect(screen.queryByText("busco_assess")).not.toBeInTheDocument();
+    expect(screen.queryByText("fastqscreen_check")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("listitem").filter(li => li.querySelector(".tool-card"))).toHaveLength(2);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Runnable only" }));
+    expect(screen.getByRole("status", { name: "Tools shown" })).toHaveTextContent("7 / 7");
+    expect(screen.getByText("busco_assess")).toBeInTheDocument();
+  });
+
+  it("keeps a configured backend in the strip even with no tools, and leaves out unconfigured empty ones", async () => {
+    const servers = [...SERVERS, { server_id: "aws_batch_1", display_name: "AWS Batch", adapter_type: "aws_batch", available: true, unavailable_reason: null, capabilities: { tools: [] } }];
+    tesApiFetch.mockImplementation(path => path === "/api/tools" ? Promise.resolve(TOOLS)
+      : path === "/api/servers" ? Promise.resolve(servers) : path === "/api/runs" ? Promise.resolve(RUNS) : Promise.reject(new Error("404")));
+    render(<Tools />);
+    await screen.findByText("ensembl_lookup");
+    const items = within(screen.getByRole("list", { name: "Tools per backend" })).getAllByRole("listitem");
+    expect(items.map(item => item.textContent.replace(/\s+/g, " ").trim())).toEqual(["HTTP 3", "Slurm 2 unavailable", "AWS Batch 0"]);
   });
 
   it("side panel: run views with counts link to Jobs, backends show online or unavailable, Submit Run opens the form", async () => {
@@ -144,7 +174,7 @@ describe("Tools list", () => {
     render(<Tools />);
     await screen.findByText("ensembl_lookup");
     fireEvent.change(screen.getByRole("searchbox", { name: "Search tools" }), { target: { value: "uniprot" } });
-    expect(screen.getByText("Showing 1 of 2 tools (2 runnable; 3 not working, not yet tested or unavailable hidden)")).toBeInTheDocument();
+    expect(screen.getByText("Showing 1 of 2 tools (2 runnable; 3 not runnable hidden)")).toBeInTheDocument();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search tools" }), { target: { value: "zzz" } });
     expect(screen.getByText("No tools match “zzz”.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));

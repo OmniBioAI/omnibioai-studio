@@ -106,6 +106,14 @@ describe("catalogue-only entries / runnable rate", () => {
     expect(isCatalogOnly({ tool_id: "x" })).toBe(false);
     expect(toolPresentation({ tool_id: "a", tags: ["unverified_command"] }).catalogOnly).toBe(true);
   });
+  it("lists by default exactly the runnable tools, at catalogue scale (5,291 of 6,031)", () => {
+    const of = (status, n) => Array.from({ length: n }, (_, i) => ({ tool_id: `${status}_${i}`, verification: { status } }));
+    const tools = [...of("runnable", 5291), ...of("out_of_scope", 346), ...of("not_working", 172), ...of("not_yet_tested", 103), ...of("unavailable", 119)];
+    const cards = tools.map(tool => toolPresentation(tool));
+    expect(cards).toHaveLength(6031);
+    expect(cards.filter(card => card.verification.listedByDefault)).toHaveLength(5291);
+    expect(cards.filter(card => card.verification.listedByDefault).every(card => card.verification.status === "runnable")).toBe(true);
+  });
   it("rounds the runnable share to a whole percentage", () => {
     expect(conversionRate(2410, 4354)).toBe("55%");
     expect(conversionRate(2, 5)).toBe("40%");
