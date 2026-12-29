@@ -53,7 +53,7 @@ export default function ToolsList({ cards: allCards, verified, servers = [], run
   const listed = visible.length ? [...visible, ...visibleCatalog] : visibleCatalog;
   const totalCounts = useMemo(() => backendCounts(cards), [cards]);
   const availability = useMemo(() => backendAvailability(servers), [servers]);
-  const runnableCount = cards.filter(tool => tool.verification.status === "runnable").length;
+  const runnableCount = cards.filter(tool => tool.verification.listedByDefault).length;   // the same set "Runnable only" lists
   const hiddenCount = cards.filter(tool => !tool.verification.listedByDefault).length;
   const empty = listed.length ? null : emptyState({
     total: cards.length, afterStatus: afterStatus.length, afterBackend: afterBackend.length, afterCategory: afterCategory.length,

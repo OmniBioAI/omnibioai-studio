@@ -124,6 +124,33 @@ describe("ToolDetail", () => {
     expect(screen.queryByRole("button", { name: "Fill example" })).not.toBeInTheDocument();
   });
 
+  it("warns that a not-verified (out of scope) or not-yet-tested tool may fail; a runnable one gets no warning", async () => {
+    const note = "This tool has not passed an end-to-end run yet; it may fail.";
+    const unverified = { ...HTTP_TOOL, tool_id: "busco_assess", display_name: "BUSCO assess",
+      verification: { status: "out_of_scope", tested_at: null, reason: null, run_id: null } };
+    mock({ "GET /api/tools/busco_assess": () => unverified });
+    render(<ToolDetail toolId="busco_assess" onBack={() => {}} />);
+    await screen.findByRole("heading", { level: 2, name: "BUSCO assess" });
+    expect(screen.getByText(note)).toBeInTheDocument();
+    const badges = screen.getAllByText("Not verified");
+    expect(badges.length).toBeGreaterThanOrEqual(1);
+    for (const badge of badges) expect(badge).toHaveClass("tool-card__badge--not-yet-tested");
+    expect(screen.queryByText("Not covered")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
+    cleanup();
+
+    mock({ "GET /api/tools/new_api": () => ({ ...HTTP_TOOL, tool_id: "new_api", display_name: "New API", verification: { status: "not_yet_tested" } }) });
+    render(<ToolDetail toolId="new_api" onBack={() => {}} />);
+    await screen.findByRole("heading", { level: 2, name: "New API" });
+    expect(screen.getByText(note)).toBeInTheDocument();
+    cleanup();
+
+    mock({ "GET /api/tools/ensembl_lookup": () => HTTP_TOOL });
+    render(<ToolDetail toolId="ensembl_lookup" onBack={() => {}} />);
+    await screen.findByRole("heading", { level: 2, name: "Ensembl lookup" });
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+  });
+
   it("not-working tool: disabled Run with the failure reason", async () => {
     mock({ "GET /api/tools/broken": () => ({ ...HTTP_TOOL, tool_id: "broken", display_name: "Broken", verification: { status: "not_working", tested_at: "2026-11-09", reason: "upstream HTTP 404 not found", run_id: "r" }, example_available: false }) });
     render(<ToolDetail toolId="broken" onBack={() => {}} />);
