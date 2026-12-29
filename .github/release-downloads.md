@@ -39,6 +39,3 @@ Run installer → Follow wizard → Launch from Start Menu
 - 16GB RAM minimum (32GB recommended)
 - 50GB free disk space
 - License key (get one at omnibioai.org)
-
-### 🔑 Get Beta Access
-Sign up at: https://omnibioai.org/#request
