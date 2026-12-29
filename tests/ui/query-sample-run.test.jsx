@@ -49,6 +49,35 @@ const GENERIC = "query_sample_generic";
 const descriptor = queryDescriptor(GENERIC);
 const withSample = { ...descriptor, sample };
 
+// The shape the real query applications use: schema 2 in operations mode -- a list of operations
+// and a default, with each operation's inputs and result inside it, and no top-level inputs or
+// result. Same top-level keys as theirs; synthetic values.
+function operationsDescriptor(slug, overrides = {}) {
+  return {
+    schema_version: 2,
+    plugin: { slug, name: `Application ${slug}`, version: "1", description: "", category: "ml" },
+    renderer: "query",
+    native_supported: true,
+    outputs: [],
+    capabilities: { query: true },
+    endpoints: { query: `/plugins/${slug}/api/ui-query/` },
+    operations: [
+      {
+        id: "search", label: "Search",
+        inputs: [{ id: "term", component: "text", format: "text", label: "Term", description: "Search", required: false }],
+        result: { presentation: "table", rows_path: "results", row_key: "id", columns: [{ key: "id", label: "ID" }] },
+      },
+      {
+        id: "lookup", label: "Lookup",
+        inputs: [{ id: "accession", component: "text", format: "text", label: "Accession", description: "Lookup", required: true }],
+        result: { presentation: "table", rows_path: "results", row_key: "id", columns: [{ key: "id", label: "ID" }] },
+      },
+    ],
+    default_operation: "search",
+    ...overrides,
+  };
+}
+
 // The query applications that ship a runnable sample today. Each resolves to a renderer of its own
 // (by slug) rather than to QueryRenderer, except multiqc_wrapper, whose page wraps QueryRenderer.
 const SAMPLE_APPLICATIONS = ["bio_agent", "drug_target_intelligence", "histopathology_cv", "multiqc_wrapper"];
@@ -85,7 +114,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe("Run sample on a query application's page", () => {
   for (const slug of SAMPLE_APPLICATIONS) {
     it(`offers it once on ${slug}'s own page, and runs that application's sample`, async () => {
-      const served = queryDescriptor(slug, { sample });
+      const served = operationsDescriptor(slug, { sample });
       serve(served);
       await openPage(served);
       const buttons = screen.getAllByRole("button", { name: "Run sample" });
@@ -96,6 +125,14 @@ describe("Run sample on a query application's page", () => {
       expect(sampleCalls()[0][0]).toContain(`/plugins/${slug}/api/ui-sample/`);
     });
   }
+
+  it("offers it once on an operations-mode query page with no renderer of its own", async () => {
+    const served = operationsDescriptor(GENERIC, { sample });
+    serve(served);
+    await openPage(served);
+    expect(screen.getAllByRole("button", { name: "Run sample" })).toHaveLength(1);
+    expect(screen.getByLabelText(/Operation/)).toBeInTheDocument();
+  });
 
   it("offers it once on a query page with no renderer of its own", async () => {
     serve(withSample);
@@ -236,4 +273,79 @@ describe("the sample section on a query descriptor", () => {
     const broken = { ...withSample, run: { endpoint: `/plugins/${GENERIC}/api/run/` } };
     expect(() => validatePluginDescriptor(structuredClone(broken), GENERIC)).toThrow();
   });
+});
+
+// Every way validatePluginDescriptor can accept a descriptor, each carrying a sample section.
+const PATHS = {
+  "schema 2, single query": () => queryDescriptor(GENERIC),
+  "schema 2, operations": () => operationsDescriptor(GENERIC),
+  "schema 1, query": () => ({
+    schema_version: 1,
+    plugin: { slug: GENERIC, name: `Application ${GENERIC}`, version: "1", description: "", category: "ml" },
+    renderer: "query",
+    native_supported: true,
+    inputs: [{ id: "term", component: "text", label: "Term", description: "Search", required: false, format: "text" }],
+    outputs: [],
+    capabilities: { query: true },
+    endpoints: { query: `/plugins/${GENERIC}/api/ui-query/` },
+    result: { presentation: "table", rows_path: "results", columns: [{ key: "id", label: "ID" }] },
+  }),
+  "schema 1, not native": () => ({
+    schema_version: 1,
+    plugin: { slug: GENERIC, name: `Application ${GENERIC}`, version: "1", description: "", category: "ml" },
+    renderer: "query",
+    native_supported: false,
+  }),
+  "schema 1, informational": () => ({
+    schema_version: 1,
+    plugin: { slug: GENERIC, name: `Application ${GENERIC}`, version: "1", description: "", category: "ml" },
+    renderer: "informational",
+    native_supported: true,
+    inputs: [], outputs: [], capabilities: { read_only: true },
+    content: { summary: "Read-only records.", sections: [] },
+  }),
+};
+
+// The fields QuerySampleRun reads, each malformed on its own. A bounded set: one case per field.
+function without(key) { const copy = { ...sample }; delete copy[key]; return copy; }
+const MALFORMED = {
+  available: { ...sample, available: "yes" },
+  reason: { ...sample, available: false, reason: null },
+  description: { ...sample, description: 42 },
+  provenance: { ...sample, provenance: {} },
+  licence: { ...sample, licence: ["synthetic"] },
+  total_bytes: { ...sample, total_bytes: "1994" },
+  runtime_restrictions: without("runtime_restrictions"),
+  requires: without("requires"),
+};
+
+describe("a malformed sample section is dropped on every path", () => {
+  for (const [path, build] of Object.entries(PATHS)) {
+    it(`keeps a well-formed one: ${path}`, () => {
+      const parsed = validatePluginDescriptor({ ...build(), sample: structuredClone(sample) }, GENERIC);
+      expect(parsed.sample).toEqual(sample);
+    });
+    for (const [field, bad] of Object.entries(MALFORMED)) {
+      it(`drops it, and keeps the descriptor, when ${field} is malformed: ${path}`, () => {
+        const parsed = validatePluginDescriptor({ ...build(), sample: structuredClone(bad) }, GENERIC);
+        expect(parsed.plugin.slug).toBe(GENERIC);
+        expect(parsed).not.toHaveProperty("sample");
+      });
+    }
+  }
+
+  // Through the page as well, on the query paths where the panel would otherwise render.
+  for (const path of ["schema 1, query", "schema 2, operations"]) {
+    for (const [field, bad] of Object.entries(MALFORMED)) {
+      it(`the page renders without a panel when ${field} is malformed: ${path}`, async () => {
+        const served = { ...PATHS[path](), sample: bad };
+        serve(served);
+        render(<PluginPage slug={GENERIC} label={GENERIC} onBack={() => {}} runnable />);
+        await waitFor(() => expect(fetch).toHaveBeenCalled());
+        await waitFor(() => expect(screen.queryByText(/Loading plugin/)).toBeNull());
+        expect(screen.queryByRole("button", { name: "Run sample" })).toBeNull();
+        expect(screen.queryByText("Sample run")).toBeNull();
+      });
+    }
+  }
 });

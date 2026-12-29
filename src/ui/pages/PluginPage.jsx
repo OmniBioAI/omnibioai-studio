@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Button, Spinner } from "@omnibioai/ui";
 import { resolveWorkbenchRenderer } from "../components/workbench/rendererRegistry";
-import { loadPluginDescriptor } from "../lib/pluginApi";
+import { loadPluginDescriptor, querySampleIsValid } from "../lib/pluginApi";
 import { loadWorkbenchCatalog } from "../lib/workbenchApi";
 import { RunnableBadge } from "./Workbench";
 import WorkbenchBase from "../components/WorkbenchBase";
@@ -70,8 +70,10 @@ export default function PluginPage({ slug, label, initialRunId = "", onBack, bac
           : <>
             {/* Here, not inside the renderer: a query application may have a page of its own
                 (resolveWorkbenchRenderer picks it by slug), and the sample run must not depend on
-                which one. Query pages only -- a run form shows its sample in its own panel. */}
-            {descriptor.renderer === "query" && descriptor.sample
+                which one. Query pages only -- a run form shows its sample in its own panel. The
+                descriptor check has already dropped a malformed sample; checking again here keeps
+                the panel from ever reading one that did not come through it. */}
+            {descriptor.renderer === "query" && descriptor.sample && querySampleIsValid(descriptor.sample)
               ? <div className="plugin-page-sample"><QuerySampleRun slug={descriptor.plugin.slug} sample={descriptor.sample} /></div>
               : null}
             <Renderer descriptor={descriptor} />

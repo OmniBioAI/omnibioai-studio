@@ -454,11 +454,9 @@ function validateDescriptor(data, slug) {
   if (data.schema_version === 2) {
     rejectExecutableMetadata(data);
     validateBatchQueryDescriptor(data);
-    // A malformed sample section is dropped, never thrown: the query page is what the plugin is
-    // for, and it must not go down because the optional run-sample metadata is wrong.
-    if (data.sample !== undefined && !sampleDescriptorIsValid(data.sample, [], { matchFields: false })) {
-      delete data.sample;
-    }
+    // A malformed sample section is dropped, never thrown, by validatePluginDescriptor on the way
+    // out: the query page is what the plugin is for, and it must not go down because the optional
+    // run-sample metadata is wrong.
     if (["name", "version", "description", "category"].some(key => typeof data.plugin[key] !== "string")) throw new PluginDescriptorError("Invalid plugin metadata.");
     return data;
   }
@@ -533,8 +531,21 @@ function validateDescriptor(data, slug) {
   return data;
 }
 
+// The last word on `sample`, whichever path validateDescriptor returned by. The run-form path
+// has already checked it against the form's fields, and that stricter check is kept; every other
+// path is checked here, so a malformed section is dropped on all of them -- including a path added
+// later -- and never reaches a panel that reads it.
+export function querySampleIsValid(sample) {
+  return sampleDescriptorIsValid(sample, [], { matchFields: false });
+}
+
+function dropInvalidSample(data) {
+  if (data.sample !== undefined && !querySampleIsValid(data.sample)) delete data.sample;
+  return data;
+}
+
 export function validatePluginDescriptor(data, slug) {
-  try { return validateDescriptor(data, slug); }
+  try { return dropInvalidSample(validateDescriptor(data, slug)); }
   catch (error) {
     if (error instanceof PluginDescriptorError) throw error;
     // Malformed nested structures use the same controlled fallback as other
