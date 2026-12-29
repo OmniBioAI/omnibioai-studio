@@ -123,7 +123,7 @@ export default function ToolDetail({ toolId, fallbackTool = null, servers = [], 
       <section className="tool-detail__section" aria-labelledby="tool-inputs-heading">
         <h3 id="tool-inputs-heading">Inputs</h3>
         {blocker && <div className="tool-detail__blocker" role="status"><strong>{blocker.title}.</strong> {blocker.detail}</div>}
-        {!blocker && verification.status === "not_yet_tested" && <p className="tool-detail__note">This tool has not passed an end-to-end run yet; it may fail.</p>}
+        {!blocker && (verification.status === "not_yet_tested" || verification.status === "out_of_scope") && <p className="tool-detail__note">This tool has not passed an end-to-end run yet; it may fail.</p>}
         <form onSubmit={submit} noValidate>
           {fields.length === 0 && <p className="tool-detail__note">This tool takes no inputs.</p>}
           {fields.map(f => <div key={f.name} className={`tool-field${errors[f.name] ? " tool-field--error" : ""}`}>
@@ -161,7 +161,7 @@ export default function ToolDetail({ toolId, fallbackTool = null, servers = [], 
         </section>
         <section className="tool-detail__section" aria-labelledby="tool-verification-heading">
           <h3 id="tool-verification-heading">Verification</h3>
-          <p>{verification.label ? <span className={`tool-card__badge ${verification.className}`}>{verification.label}</span> : <span className="tool-card__badge">Not covered</span>}</p>
+          <p><span className={`tool-card__badge ${verification.className}`}>{verification.label}</span></p>
           <p className="tool-detail__note">{verification.title}{verification.runId ? ` (run ${verification.runId})` : ""}</p>
         </section>
         <section className="tool-detail__section" aria-labelledby="tool-outputs-heading">

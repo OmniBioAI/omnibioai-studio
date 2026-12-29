@@ -113,6 +113,17 @@ describe("Tools list", () => {
     expect(items.map(item => item.textContent.replace(/\s+/g, " ").trim())).toEqual(["HTTP 3", "Slurm 2 unavailable", "AWS Batch 0"]);
   });
 
+  it("keeps a backend that has tools but no configured server in the strip", async () => {
+    const httpOnly = SERVERS.filter(srv => srv.adapter_type === "http_toolserver");   // no Slurm server, but 2 Slurm tools
+    tesApiFetch.mockImplementation(path => path === "/api/tools" ? Promise.resolve(TOOLS)
+      : path === "/api/servers" ? Promise.resolve(httpOnly) : path === "/api/runs" ? Promise.resolve(RUNS) : Promise.reject(new Error("404")));
+    render(<Tools />);
+    await screen.findByText("ensembl_lookup");
+    const items = within(screen.getByRole("list", { name: "Tools per backend" })).getAllByRole("listitem");
+    expect(items.map(item => item.textContent.replace(/\s+/g, " ").trim())).toEqual(["HTTP 3", "Slurm 2"]);
+    expect(items[1]).toHaveAttribute("title", "No Slurm backend configured");
+  });
+
   it("side panel: run views with counts link to Jobs, backends show online or unavailable, Submit Run opens the form", async () => {
     const onOpenJobs = vi.fn();
     render(<Tools onOpenJobs={onOpenJobs} />);
