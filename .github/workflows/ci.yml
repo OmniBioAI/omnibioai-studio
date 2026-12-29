@@ -346,7 +346,8 @@ jobs:
           path: artifacts/windows/
 
       # The notes are the version's docs/CHANGELOG.md section (the step fails if
-      # there is none), followed by the downloads and quick start.
+      # there is none), followed by the downloads and quick start, with each
+      # <version> in them replaced by this release's version.
       - name: Release notes from the changelog
         run: |
           {
@@ -354,8 +355,15 @@ jobs:
             echo
             python3 scripts/release_notes.py "${GITHUB_REF_NAME#v}"
             echo
-            cat .github/release-downloads.md
+            sed "s/<version>/${GITHUB_REF_NAME#v}/g" .github/release-downloads.md
           } > "$RUNNER_TEMP/release-notes.md"
+          # This catches a leftover <version>. tests/test_release_workflow.py
+          # also checks the notes for any angle bracket, which catches what this
+          # does not look for (a misspelled placeholder such as <ver>).
+          if grep -q '<version>' "$RUNNER_TEMP/release-notes.md"; then
+            echo "release notes still contain <version>" >&2
+            exit 1
+          fi
 
       - name: Create GitHub Release
         id: gh_release

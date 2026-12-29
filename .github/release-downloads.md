@@ -3,16 +3,16 @@
 | Platform | Architecture | File | Notes |
 |---|---|---|---|
 | macOS | Apple Silicon (M1/M2/M3/M4) | `*-arm64.dmg` | Recommended for Mac |
-| macOS | Intel | `*-x64.dmg` | For older Macs |
+| macOS | Intel | `*Studio-<version>.dmg` | For older Macs |
 | Linux | x64 (Intel/AMD) | `*.AppImage` / `*.deb` / `*.rpm` | Most laptops/servers |
-| Linux | ARM64 | `*-arm64.AppImage` / `*-arm64.deb` / `*.aarch64.rpm` | DGX/Graviton |
-| Windows | x64 | `*-Setup-*.exe` | Windows 10/11 |
+| Linux | ARM64 | `*-arm64.AppImage` / `*_arm64.deb` / `*.aarch64.rpm` | DGX/Graviton |
+| Windows | x64 | `*Setup*.exe` | Windows 10/11 |
 
 ### 🚀 Quick Start
 
 **Linux (DEB - Ubuntu/Debian):**
 ```bash
-sudo dpkg -i omnibioai_*.deb
+sudo dpkg -i omnibioai-studio_*.deb
 omnibioai-studio
 ```
 

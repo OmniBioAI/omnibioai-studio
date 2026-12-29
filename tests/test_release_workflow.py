@@ -6,10 +6,12 @@ does not wait for the macOS build: release-mac uploads the DMGs once that job ha
 """
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -48,6 +50,17 @@ def test_release_notes_are_the_changelog_section():
     assert 'python3 scripts/release_notes.py "${GITHUB_REF_NAME#v}"' in notes
     assert '> "$RUNNER_TEMP/release-notes.md"' in notes
     assert (ROOT / ".github" / "release-downloads.md").read_text(encoding="utf-8").startswith("### 📦 Downloads")
+
+
+def test_the_notes_step_always_runs_before_the_release_is_created():
+    """The tests below run the notes step's script; this pins that the release job runs it, and runs it first.
+
+    The release action falls back to an empty body when body_path is missing, so a notes step that was skipped, made
+    conditional, allowed to fail, or moved after the release would publish without notes and the job would stay green.
+    """
+    names = [step.get("name") for step in JOBS["release"]["steps"]]
+    assert names.index("Release notes from the changelog") < names.index("Create GitHub Release"), names
+    assert set(_step("release", "Release notes from the changelog")) == {"name", "run"}
 
 
 def test_section_stops_at_the_next_version_and_drops_the_separator():
@@ -105,10 +118,56 @@ def test_the_notes_step_writes_the_section_then_the_downloads(tmp_path):
     body = notes.read_text(encoding="utf-8")
     downloads = (ROOT / ".github" / "release-downloads.md").read_text(encoding="utf-8")
     assert body.startswith("## OmniBioAI Studio v1.0.0\n\n### Added\n- a\n")
-    assert body.endswith(downloads)
+    assert body.endswith(downloads.replace("<version>", "1.0.0"))
+
+
+@pytest.mark.parametrize("tag,version", [("v1.0.0", "1.0.0"), ("v1.1.0-beta", "1.1.0-beta")])
+def test_the_notes_name_the_release_version_not_a_placeholder(tmp_path, tag, version):
+    """The downloads text names some files by <version>; the published notes carry the version itself.
+
+    The notes step fails when a <version> is left, so that case fails here on the return code. The angle-bracket
+    assertion catches what the step does not look for, such as a misspelled placeholder: <ver> passes the step and
+    fails this assertion. Keep both, and change them together.
+    """
+    assert "<version>" in (ROOT / ".github" / "release-downloads.md").read_text(encoding="utf-8")
+    result, notes = _run_notes_step(tmp_path, tag, f"## [{version}] — x\n### Added\n- a\n")
+    assert result.returncode == 0, result.stderr
+    body = notes.read_text(encoding="utf-8")
+    assert "<" not in body and ">" not in body, [line for line in body.splitlines() if "<" in line or ">" in line]
+    assert f"`*Studio-{version}.dmg`" in body
+
+
+def test_the_notes_step_fails_if_a_placeholder_is_left(tmp_path):
+    result, _ = _run_notes_step(tmp_path, "v1.0.0", "## [1.0.0] — x\n- uses <version>\n")
+    assert result.returncode != 0
+    assert "release notes still contain <version>" in result.stderr
 
 
 def test_the_downloads_text_names_no_release_stage():
-    """Every release's notes end with this text, so it says nothing about beta access or a prerelease."""
-    text = (ROOT / ".github" / "release-downloads.md").read_text(encoding="utf-8").lower()
-    assert "beta" not in text and "prerelease" not in text
+    """Every release's notes end with this text, so it says nothing about a release stage or early access.
+
+    Its sections are pinned, so a new section fails whatever it is called; the words cover the existing ones.
+    """
+    text = (ROOT / ".github" / "release-downloads.md").read_text(encoding="utf-8")
+    headings = [line for line in text.splitlines() if line.startswith("#")]
+    assert headings == ["### 📦 Downloads", "### 🚀 Quick Start", "### 📋 Requirements"], headings
+    stage = re.compile(r"\b(alpha|beta|pre-?release|preview|early access|release candidate|nightly)\b", re.I)
+    assert not stage.search(text), stage.findall(text)
+
+
+def _is_prerelease(expression, tag):
+    """The release step's prerelease expression, evaluated for a tag the way Actions does: contains() is a substring test."""
+    inner = re.fullmatch(r"\$\{\{\s*(.*?)\s*\}\}", expression).group(1)
+    terms = re.split(r"\s*\|\|\s*", inner)
+    words = [re.fullmatch(r"contains\(github\.ref_name, '([a-z]+)'\)", term).group(1) for term in terms]
+    return any(word in tag for word in words)
+
+
+def test_only_a_beta_or_alpha_tag_is_a_prerelease():
+    """v1.0.0 publishes as a full release; a -beta or -alpha tag as a prerelease (the tag CI decides from the tag alone)."""
+    expression = _step("release", "Create GitHub Release")["with"]["prerelease"]
+    assert expression == "${{ contains(github.ref_name, 'beta') || contains(github.ref_name, 'alpha') }}"
+    assert not _is_prerelease(expression, "v1.0.0")
+    assert not _is_prerelease(expression, "v1.2.3")
+    assert _is_prerelease(expression, "v1.1.0-beta")
+    assert _is_prerelease(expression, "v1.1.0-alpha.1")
