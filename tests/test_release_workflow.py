@@ -1,0 +1,114 @@
+"""The tag release in .github/workflows/ci.yml: notes from docs/CHANGELOG.md, macOS attached afterwards.
+
+Static checks only (no GitHub API). The release's notes are the version's CHANGELOG section
+(scripts/release_notes.py), never GitHub's generated list of pull requests, and the release job
+does not wait for the macOS build: release-mac uploads the DMGs once that job has finished.
+"""
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+from release_notes import section  # noqa: E402
+
+JOBS = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))["jobs"]
+
+
+def _step(job, name):
+    return next(step for step in JOBS[job]["steps"] if step.get("name") == name)
+
+
+def test_release_does_not_wait_for_macos():
+    assert "build-mac" not in JOBS["release"]["needs"]
+    assert set(JOBS["release"]["needs"]) == {"build-linux-x64", "build-linux-arm64", "build-windows"}
+    files = _step("release", "Create GitHub Release")["with"]["files"]
+    assert ".dmg" not in files
+
+
+def test_macos_dmgs_are_attached_after_the_release():
+    job = JOBS["release-mac"]
+    assert set(job["needs"]) == {"release", "build-mac"}
+    assert job["if"] == JOBS["release"]["if"]
+    assert job["permissions"] == {"contents": "write"}
+    upload = _step("release-mac", "Upload DMGs")["run"]
+    assert upload.startswith('gh release upload "$GITHUB_REF_NAME" artifacts/mac/*.dmg')
+
+
+def test_release_notes_are_the_changelog_section():
+    create = _step("release", "Create GitHub Release")["with"]
+    assert create["generate_release_notes"] is False
+    assert "body" not in create
+    assert create["body_path"] == "${{ runner.temp }}/release-notes.md"
+    notes = _step("release", "Release notes from the changelog")["run"]
+    assert 'python3 scripts/release_notes.py "${GITHUB_REF_NAME#v}"' in notes
+    assert '> "$RUNNER_TEMP/release-notes.md"' in notes
+    assert (ROOT / ".github" / "release-downloads.md").read_text(encoding="utf-8").startswith("### 📦 Downloads")
+
+
+def test_section_stops_at_the_next_version_and_drops_the_separator():
+    text = "# Changelog\n---\n## [Unreleased]\n\n---\n## [1.0.0] — x\n### Added\n- a\n\n---\n## [0.9.0] — y\n- b\n"
+    assert section(text, "1.0.0") == "### Added\n- a"
+    assert section(text, "0.9.0") == "- b"
+    assert section(text, "2.0.0") == ""
+    # The version matches exactly: 1.0.0 is not the 1.0.0-rc1 section above it.
+    rc = "## [1.0.0-rc1] — x\n- rc\n\n---\n## [1.0.0] — y\n- final\n"
+    assert section(rc, "1.0.0") == "- final"
+    assert section("## [1.0.0-rc1] — x\n- rc\n", "1.0.0") == ""
+
+
+def test_the_current_version_has_a_changelog_section():
+    """A tag of package.json's version always finds its notes (the release step fails otherwise)."""
+    version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+    result = subprocess.run([sys.executable, str(ROOT / "scripts" / "release_notes.py"), f"v{version}"],
+                            capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("### ")
+
+
+def test_a_missing_section_fails(tmp_path):
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text("## [0.1.0]\n- a\n", encoding="utf-8")
+    result = subprocess.run([sys.executable, str(ROOT / "scripts" / "release_notes.py"), "0.2.0", str(changelog)],
+                            capture_output=True, text=True, check=False)
+    assert result.returncode == 1
+    assert "no section for 0.2.0" in result.stderr
+
+
+def _run_notes_step(tmp_path, tag, changelog):
+    """The release job's notes step as ci.yml has it, run as GitHub runs a bash step (-e, pipefail)."""
+    for rel in ("scripts/release_notes.py", ".github/release-downloads.md"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text((ROOT / rel).read_text(encoding="utf-8"), encoding="utf-8")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
+    script = _step("release", "Release notes from the changelog")["run"]
+    env = {"PATH": os.environ["PATH"], "GITHUB_REF_NAME": tag, "RUNNER_TEMP": str(tmp_path)}
+    result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+                            cwd=tmp_path, env=env, capture_output=True, text=True, check=False)
+    return result, tmp_path / "release-notes.md"
+
+
+def test_the_notes_step_fails_without_a_section(tmp_path):
+    result, _ = _run_notes_step(tmp_path, "v2.0.0", "## [1.0.0] — x\n- a\n")
+    assert result.returncode != 0
+    assert "no section for 2.0.0" in result.stderr
+
+
+def test_the_notes_step_writes_the_section_then_the_downloads(tmp_path):
+    result, notes = _run_notes_step(tmp_path, "v1.0.0", "## [1.0.0] — x\n### Added\n- a\n")
+    assert result.returncode == 0, result.stderr
+    body = notes.read_text(encoding="utf-8")
+    downloads = (ROOT / ".github" / "release-downloads.md").read_text(encoding="utf-8")
+    assert body.startswith("## OmniBioAI Studio v1.0.0\n\n### Added\n- a\n")
+    assert body.endswith(downloads)
+
+
+def test_the_downloads_text_names_no_release_stage():
+    """Every release's notes end with this text, so it says nothing about beta access or a prerelease."""
+    text = (ROOT / ".github" / "release-downloads.md").read_text(encoding="utf-8").lower()
+    assert "beta" not in text and "prerelease" not in text

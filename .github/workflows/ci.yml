@@ -48,7 +48,8 @@ jobs:
                             tests/test_canonical_compose_path.py \
                             tests/test_workbench_server_compose.py \
                             tests/test_compose_shared_uploads.py \
-                            tests/test_integration_credentials.py -q
+                            tests/test_integration_credentials.py \
+                            tests/test_release_workflow.py -q
       - name: docker-socket-proxy policy and container-scoping tests
         run: |
           cd docker-socket-proxy && python3 -m pytest tests/test_policy.py tests/test_policy_create_hardening.py \
@@ -320,7 +321,9 @@ jobs:
   release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
-    needs: [build-linux-x64, build-linux-arm64, build-mac, build-windows]
+    # macOS installers are attached by release-mac once their job finishes, so a
+    # macOS runner that is slow to start does not hold back the release.
+    needs: [build-linux-x64, build-linux-arm64, build-windows]
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
@@ -339,13 +342,20 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: mac-dmg
-          path: artifacts/mac/
-
-      - uses: actions/download-artifact@v4
-        with:
           name: windows-installer
           path: artifacts/windows/
+
+      # The notes are the version's docs/CHANGELOG.md section (the step fails if
+      # there is none), followed by the downloads and quick start.
+      - name: Release notes from the changelog
+        run: |
+          {
+            echo "## OmniBioAI Studio ${GITHUB_REF_NAME}"
+            echo
+            python3 scripts/release_notes.py "${GITHUB_REF_NAME#v}"
+            echo
+            cat .github/release-downloads.md
+          } > "$RUNNER_TEMP/release-notes.md"
 
       - name: Create GitHub Release
         id: gh_release
@@ -353,55 +363,8 @@ jobs:
         with:
           name: "OmniBioAI Studio ${{ github.ref_name }}"
           prerelease: ${{ contains(github.ref_name, 'beta') || contains(github.ref_name, 'alpha') }}
-          generate_release_notes: true
-          body: |
-            ## OmniBioAI Studio ${{ github.ref_name }}
-
-            ### 📦 Downloads
-
-            | Platform | Architecture | File | Notes |
-            |---|---|---|---|
-            | macOS | Apple Silicon (M1/M2/M3/M4) | `*-arm64.dmg` | Recommended for Mac |
-            | macOS | Intel | `*-x64.dmg` | For older Macs |
-            | Linux | x64 (Intel/AMD) | `*.AppImage` / `*.deb` / `*.rpm` | Most laptops/servers |
-            | Linux | ARM64 | `*-arm64.AppImage` / `*-arm64.deb` / `*.aarch64.rpm` | DGX/Graviton |
-            | Windows | x64 | `*-Setup-*.exe` | Windows 10/11 |
-
-            ### 🚀 Quick Start
-
-            **Linux (DEB - Ubuntu/Debian):**
-            ```bash
-            sudo dpkg -i omnibioai_*.deb
-            omnibioai-studio
-            ```
-
-            **Linux (RPM - RHEL/Fedora/CentOS):**
-            ```bash
-            sudo rpm -i omnibioai-*.rpm
-            omnibioai-studio
-            ```
-
-            **Linux (AppImage):**
-            ```bash
-            chmod +x OmniBioAI*.AppImage
-            ./OmniBioAI*.AppImage --no-sandbox
-            ```
-
-            **macOS:**
-            Open DMG → Drag to Applications → Right-click → Open
-
-            **Windows:**
-            Run installer → Follow wizard → Launch from Start Menu
-
-            ### 📋 Requirements
-            - Docker Desktop (auto-prompted on first launch)
-            - 16GB RAM minimum (32GB recommended)
-            - 50GB free disk space
-            - License key (get one at omnibioai.org)
-
-            ### 🔑 Get Beta Access
-            Sign up at: https://omnibioai.org/#request
-
+          generate_release_notes: false
+          body_path: ${{ runner.temp }}/release-notes.md
           files: |
             artifacts/linux-x64/*.AppImage
             artifacts/linux-x64/*.deb
@@ -409,7 +372,6 @@ jobs:
             artifacts/linux-arm64/*.AppImage
             artifacts/linux-arm64/*.deb
             artifacts/linux-arm64/*.rpm
-            artifacts/mac/*.dmg
             artifacts/windows/*.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -438,3 +400,21 @@ jobs:
             '{action: "published", repository: {private: $private}, release: $r[0]}' > "$RUNNER_TEMP/release-event.json"
           GITHUB_EVENT_NAME=release GITHUB_EVENT_PATH="$RUNNER_TEMP/release-event.json" \
             python3 "$RUNNER_TEMP/cc/scripts/publish_github_community_event.py"
+
+  # ── 8. macOS installers onto the release (tags only) ────
+  release-mac:
+    name: Attach macOS DMGs to the release
+    runs-on: ubuntu-latest
+    needs: [release, build-mac]
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-dmg
+          path: artifacts/mac/
+      - name: Upload DMGs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" artifacts/mac/*.dmg --repo "$GITHUB_REPOSITORY" --clobber
