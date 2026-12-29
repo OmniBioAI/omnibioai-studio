@@ -11,6 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -106,7 +107,24 @@ def test_the_notes_step_writes_the_section_then_the_downloads(tmp_path):
     body = notes.read_text(encoding="utf-8")
     downloads = (ROOT / ".github" / "release-downloads.md").read_text(encoding="utf-8")
     assert body.startswith("## OmniBioAI Studio v1.0.0\n\n### Added\n- a\n")
-    assert body.endswith(downloads)
+    assert body.endswith(downloads.replace("<version>", "1.0.0"))
+
+
+@pytest.mark.parametrize("tag,version", [("v1.0.0", "1.0.0"), ("v1.1.0-beta", "1.1.0-beta")])
+def test_the_notes_name_the_release_version_not_a_placeholder(tmp_path, tag, version):
+    """The downloads text names some files by <version>; the published notes carry the version itself."""
+    assert "<version>" in (ROOT / ".github" / "release-downloads.md").read_text(encoding="utf-8")
+    result, notes = _run_notes_step(tmp_path, tag, f"## [{version}] — x\n### Added\n- a\n")
+    assert result.returncode == 0, result.stderr
+    body = notes.read_text(encoding="utf-8")
+    assert "<" not in body and ">" not in body, [line for line in body.splitlines() if "<" in line or ">" in line]
+    assert f"`*Studio-{version}.dmg`" in body
+
+
+def test_the_notes_step_fails_if_a_placeholder_is_left(tmp_path):
+    result, _ = _run_notes_step(tmp_path, "v1.0.0", "## [1.0.0] — x\n- uses <version>\n")
+    assert result.returncode != 0
+    assert "release notes still contain <version>" in result.stderr
 
 
 def test_the_downloads_text_names_no_release_stage():
