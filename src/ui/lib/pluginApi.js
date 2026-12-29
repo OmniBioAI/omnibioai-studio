@@ -495,7 +495,6 @@ function validateDescriptor(data, slug) {
   }
   data.inputs.forEach(validateField);
   validateConditionalInputs(data.inputs);
-  if (data.sample !== undefined && !sampleDescriptorIsValid(data.sample, data.inputs)) delete data.sample;
   data.inputs.forEach(field => {
     if ((field.component ?? field.widget) !== "resource_select") return;
     if (field.endpoint !== `/plugins/${slug}/api/ui-resources/${field.resource_type}/`) {
@@ -528,6 +527,10 @@ function validateDescriptor(data, slug) {
     throw new PluginDescriptorError("Invalid artifact presentation schema.");
   }
   rejectExecutableMetadata(data);
+  // After the forbidden-metadata check, never before it: a sample section carrying a forbidden key
+  // refuses the descriptor rather than being dropped with it. Checked against the form's own fields,
+  // which is stricter than the check every path gets on the way out.
+  if (data.sample !== undefined && !sampleDescriptorIsValid(data.sample, data.inputs)) delete data.sample;
   return data;
 }
 
