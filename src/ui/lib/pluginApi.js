@@ -104,12 +104,12 @@ function boundedText(value, max = MAX_SAMPLE_TEXT) {
 // The descriptor's optional top-level `sample` section. Every field is
 // checked; a malformed section is dropped (no sample button), so it can
 // never take the run form down with it.
-function sampleDescriptorIsValid(sample, inputs) {
-  try { checkSampleDescriptor(sample, inputs); return true; }
+function sampleDescriptorIsValid(sample, inputs, { matchFields = true } = {}) {
+  try { checkSampleDescriptor(sample, inputs, matchFields); return true; }
   catch { return false; }
 }
 
-function checkSampleDescriptor(sample, inputs) {
+function checkSampleDescriptor(sample, inputs, matchFields = true) {
   const fail = () => { throw new Error("invalid sample"); };
   if (!sample || typeof sample !== "object" || Array.isArray(sample)) fail();
   if (typeof sample.available !== "boolean") fail();
@@ -123,16 +123,21 @@ function checkSampleDescriptor(sample, inputs) {
   if (!Number.isInteger(sample.total_bytes) || sample.total_bytes < 0) fail();
   if (!sample.inputs || typeof sample.inputs !== "object" || Array.isArray(sample.inputs)) fail();
   if (!sample.params || typeof sample.params !== "object" || Array.isArray(sample.params)) fail();
+  // On a run form the sample's ids have to be the form's own, because the panel labels them and
+  // fills them in. A query page has no such form: its inputs are the query's fields, the sample's
+  // ids are the run's, and the only action offered is "Run sample", which sends no id at all. So
+  // the ids are still checked for shape, just not against the query fields.
   const fieldIds = new Set(inputs.map(input => input.id));
+  const known = id => !matchFields || fieldIds.has(id);
   const entries = Object.entries(sample.inputs);
   if (entries.length > MAX_SAMPLE_INPUTS) fail();
   for (const [id, item] of entries) {
-    if (!FIELD_ID.test(id) || !fieldIds.has(id) || !item || typeof item !== "object") fail();
+    if (!FIELD_ID.test(id) || !known(id) || !item || typeof item !== "object") fail();
     if (typeof item.pasteable !== "boolean" || !boundedText(item.format, 64) ||
         !Number.isInteger(item.bytes) || !Number.isInteger(item.file_count) ||
         !Array.isArray(item.file_names) || !item.file_names.every(name => boundedText(name, 255))) fail();
   }
-  if (Object.keys(sample.params).some(id => !FIELD_ID.test(id) || !fieldIds.has(id))) fail();
+  if (Object.keys(sample.params).some(id => !FIELD_ID.test(id) || !known(id))) fail();
 }
 
 function validateField(field) {
@@ -383,7 +388,13 @@ function validateBatchQueryDescriptor(data) {
   }
 
   const base = ["schema_version", "plugin", "renderer", "native_supported", "outputs", "capabilities", "endpoints"];
-  const allowedKeys = hasOperations ? [...base, "operations", "default_operation"] : [...base, "inputs", "result", "pagination", "detail", "filters"];
+  // "sample" is optional and additive: a query plugin whose bundled sample can be run carries the
+  // same top-level section the native run form's descriptor does, so the page can offer "Run
+  // sample" without becoming a run form. Mirrors the backend's validate_query_descriptor.
+  const sampleKey = ["sample"];
+  const allowedKeys = hasOperations
+    ? [...base, "operations", "default_operation", ...sampleKey]
+    : [...base, "inputs", "result", "pagination", "detail", "filters", ...sampleKey];
   const requiredKeys = hasOperations ? [...base, "operations", "default_operation"] : [...base, "inputs", "result"];
   if (!hasOnlyKeys(data, allowedKeys, requiredKeys) ||
       data.renderer !== "query" || data.native_supported !== true ||
@@ -443,6 +454,11 @@ function validateDescriptor(data, slug) {
   if (data.schema_version === 2) {
     rejectExecutableMetadata(data);
     validateBatchQueryDescriptor(data);
+    // A malformed sample section is dropped, never thrown: the query page is what the plugin is
+    // for, and it must not go down because the optional run-sample metadata is wrong.
+    if (data.sample !== undefined && !sampleDescriptorIsValid(data.sample, [], { matchFields: false })) {
+      delete data.sample;
+    }
     if (["name", "version", "description", "category"].some(key => typeof data.plugin[key] !== "string")) throw new PluginDescriptorError("Invalid plugin metadata.");
     return data;
   }
