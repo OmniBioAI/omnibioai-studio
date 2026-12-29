@@ -349,3 +349,26 @@ describe("a malformed sample section is dropped on every path", () => {
     }
   }
 });
+
+// A forbidden key is not a malformed section: it refuses the whole descriptor, on every path. The
+// hostile-and-malformed case is the one that pins the order -- the forbidden-metadata check runs
+// before a malformed sample is dropped. Were the sample dropped first, the key would go with it and
+// the descriptor would be accepted.
+describe("a forbidden key in the sample section refuses the whole descriptor", () => {
+  const nested = { ...sample, requires: { gpu: false, network: false, api_key: "x" } };
+  const hostileAndMalformed = { available: "yes", secret: "x" };
+  for (const [path, build] of Object.entries(PATHS)) {
+    it(`refuses a forbidden key in a well-formed sample: ${path}`, () => {
+      expect(() => validatePluginDescriptor({ ...build(), sample: { ...sample, token: "x" } }, GENERIC))
+        .toThrow("Forbidden plugin metadata.");
+    });
+    it(`refuses a forbidden key that is also malformed, rather than dropping it: ${path}`, () => {
+      expect(() => validatePluginDescriptor({ ...build(), sample: structuredClone(hostileAndMalformed) }, GENERIC))
+        .toThrow("Forbidden plugin metadata.");
+    });
+  }
+  it("refuses a forbidden key nested inside the sample", () => {
+    expect(() => validatePluginDescriptor({ ...PATHS["schema 2, operations"](), sample: structuredClone(nested) }, GENERIC))
+      .toThrow("Forbidden plugin metadata.");
+  });
+});
