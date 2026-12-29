@@ -887,6 +887,7 @@ a:focus:not(:focus-visible) {
 
 /* "Run sample" on a query page (QuerySampleRun). The query itself keeps its own styling; this is
    a panel above it, so it only needs the small text the button sits with. */
+.plugin-page-sample { margin: 0 0 16px; }
 .query-sample__description { margin: 0 0 0.5rem; }
 .query-sample__meta { margin: 0 0 0.75rem; font-size: 0.875rem; opacity: 0.8; }
 .query-sample__restrictions { margin: 0 0 0.75rem; font-size: 0.875rem; }

@@ -8,6 +8,7 @@ import WorkbenchBase from "../components/WorkbenchBase";
 import OmniPage from "../components/OmniPage";
 import { safeErrorMessage } from "../lib/safeErrorMessage";
 import ExistingRunRenderer from "../components/workbench/ExistingRunRenderer";
+import QuerySampleRun from "../components/workbench/QuerySampleRun";
 
 export default function PluginPage({ slug, label, initialRunId = "", onBack, backLabel = "Back to Workbench", runnable: runnableProp }) {
   const [descriptor, setDescriptor] = useState(null);
@@ -66,7 +67,15 @@ export default function PluginPage({ slug, label, initialRunId = "", onBack, bac
         actions={<Button onClick={onBack}>{backLabel}</Button>}>
         {initialRunId
           ? <ExistingRunRenderer descriptor={descriptor} slug={slug} runId={initialRunId} />
-          : <Renderer descriptor={descriptor} />}
+          : <>
+            {/* Here, not inside the renderer: a query application may have a page of its own
+                (resolveWorkbenchRenderer picks it by slug), and the sample run must not depend on
+                which one. Query pages only -- a run form shows its sample in its own panel. */}
+            {descriptor.renderer === "query" && descriptor.sample
+              ? <div className="plugin-page-sample"><QuerySampleRun slug={descriptor.plugin.slug} sample={descriptor.sample} /></div>
+              : null}
+            <Renderer descriptor={descriptor} />
+          </>}
       </OmniPage>
     </WorkbenchBase>
   );
