@@ -7,6 +7,108 @@ Format: [Keep a Changelog](https://keepachangelog.com)
 ## [Unreleased]
 
 ---
+## [1.0.0] — 2027-01-02
+
+### Added
+
+- 198 plugins with verified sample runs, up from 179. Each carries a
+  "Verified with a sample run in this release" badge in the application
+  catalogue, and the catalogue's "Runnable only" filter lists exactly those.
+- Alternative splicing comparison (rMATS) is available in the Workbench. It
+  takes a PSI table and a two-column groups file and reports, per event, the
+  difference in mean PSI between the two groups, a Welch t-test and
+  Benjamini-Hochberg adjusted q-values. Sample data ships with it, so it runs
+  from the sample button without an upload.
+- Differential splicing (SUPPA2) is available in the Workbench. It reports
+  per-event ΔPSI between two groups with a Welch t-test and
+  Benjamini-Hochberg adjusted q-values, and ships with sample data so it runs
+  without an upload. Group labels are taken as given; a sample with no group
+  is left out of the table rather than placed in one.
+- Differential binding analysis is available in the Workbench. It takes a
+  counts table, a peak set, a groups file and a contrast, and reports per peak
+  a log2 fold change, a Welch t-test on log2 counts and Benjamini-Hochberg
+  adjusted q-values. It is not a negative-binomial count model, so results are
+  not comparable with DESeq2 or edgeR output.
+- Coordinate liftover is available in the Workbench. It takes a VCF and a
+  chain file and rewrites each variant's position according to the chain,
+  reporting the variants it could not place rather than carrying them over.
+- Protein intensity analysis is available in the Workbench. It takes a protein
+  intensity matrix and, optionally, sample group metadata, and returns a log2
+  and median-normalised matrix, the top differential proteins by log2 fold
+  change with a Welch t-test and Benjamini-Hochberg adjusted q-values, and a
+  volcano plot.
+- Gene-based rare variant analysis is available in the Workbench. It takes a
+  multi-sample VCF and reports per-gene rare variant carrier counts; given a
+  case/control phenotype table it adds a collapsing burden test — carrier
+  status against case/control in a 2x2 table, a two-sided Fisher's exact test,
+  the odds ratio and Benjamini-Hochberg adjusted q-values. An optional gene
+  list restricts the report.
+- Model feature explanation is available in the Workbench. It takes a feature
+  matrix and sample labels, fits a random forest over stratified folds, and
+  reports per-feature permutation importance — the drop in held-out balanced
+  accuracy when that feature is shuffled — as a table, a chart and a report,
+  with each fold's held-out accuracy alongside. These are permutation
+  importances, not SHAP values.
+- Molecular descriptor analysis is available in the Workbench. It takes an
+  SDF or MOL file and returns per-molecule molecular weight, LogP, hydrogen
+  bond donors and acceptors, a Lipinski verdict and a structure image, with a
+  summary of how many molecules pass. A run without RDKit available stops with
+  that reason rather than returning placeholder descriptors.
+- Metabolomics file import is available in the Workbench. It reads mzML files,
+  validates them and records a per-sample manifest. Vendor formats are listed
+  in the manifest as requiring conversion; the import does not convert them.
+- Four query applications now include a sample run, offered on the
+  application's own page.
+- RNA velocity analysis runs in its own published plugin image, with scvelo
+  and a pinned dependency set, so a run reproduces the same environment every
+  time.
+- OmniBioAI Studio ships as a desktop application. The Windows installer and
+  the Linux builds — AppImage, `.deb` and `.rpm`, for x64 and ARM64 — are
+  attached when the release is published. The macOS builds (`.dmg`, Apple
+  Silicon and Intel) are attached after the release is published, by a separate
+  job. If no macOS runner is available, that job is skipped and the builds are
+  attached when it is re-run. It needs Docker Desktop, which it prompts for on
+  first launch.
+- The desktop installers are not code-signed. Windows shows a SmartScreen
+  warning before it will run the installer, and macOS blocks the first open
+  until the application is allowed through Gatekeeper (right-click, then Open).
+- The desktop application is opened with a license key. Activate the key
+  against the email address it was issued to, then sign in to start a session —
+  activation and sign-in are separate steps. A key is issued for one platform,
+  so a desktop key does not activate the web application.
+
+### Changed
+
+- Tables are read as written in the splicing comparisons: a sample named
+  `01` or `NA` stays that text rather than being reinterpreted. An input that
+  cannot be analysed is refused with a message naming the samples, columns or
+  groups concerned.
+- The variant classifier finetuner runs from a published multi-architecture
+  image, so it starts on both Intel and ARM machines.
+- The variant classifier finetuner's built-in sample uses the same feature
+  columns the model trains on, so running the sample exercises the same
+  contract as your own data.
+- The protein language model finetuner runs from a published
+  multi-architecture image with the 8M and 35M ESM-2 backbones included, so a
+  run on either of those needs no model download. The two larger backbones are
+  downloaded on first use.
+- On the Tools page, "Runnable only" lists only tools that have passed an
+  end-to-end run, and the header's runnable count and the list agree. The
+  backend strip shows only backends that have a configured server or at least
+  one tool. Tools outside end-to-end verification carry a "Not verified"
+  badge with an explanatory tooltip.
+- A "Not verified" tool's detail page notes that the tool has not passed an
+  end-to-end run yet and may fail.
+- Connector descriptions across the integration and reference catalogue state
+  what each connector sends and what it retrieves, which inputs each action
+  accepts, and which of its results are served from a cache.
+- Plugin manifest versions are aligned across the catalogue.
+
+### Known issues
+
+- protein_language_model_finetuner requires a GPU despite declaring `"gpu": "none"`, and fails at `docker run` without the NVIDIA runtime.
+
+---
 ## [0.9.7-beta] — 2026-12-23
 ### Added
 - Native run forms and "Use sample data" for many more plugins; 179 plugins now have verified sample runs.
