@@ -7,7 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com)
 ## [Unreleased]
 
 ---
-## [1.0.0] — 2027-01-01
+## [1.0.0] — 2027-01-02
 
 ### Added
 
